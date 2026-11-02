@@ -78,7 +78,7 @@ def test_positions_never_overlap():
                [99, 101, 101, 99, 101, 101, 99, 101, 101, 102])
     buy = {"implementation": RULE}
     sell = {"id": "exit", "name": "exit", "version": 1, "implementation": {"type": "fixed", "minutes": 5}}
-    summary, trades = engine.backtest(bars, buy, [sell])
+    summary, trades = engine.backtest(bars, buy, [sell], legacy=True)
     assert summary[0]["trades"] == 2
     assert pd.Timestamp(trades[1]["entry_time"]) >= pd.Timestamp(trades[0]["exit_time"])
 

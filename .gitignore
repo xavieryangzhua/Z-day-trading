@@ -8,3 +8,4 @@ data/*.csv
 *.log
 .env*
 data/external/
+data/replay/

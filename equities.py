@@ -91,6 +91,7 @@ def run_stocks(symbols=SYMBOLS):
     for symbol in symbols:
         bars,source=load_stock(symbol)
         for number, buy in enumerate(buys, 1):
+            if buy['implementation']['type']=='rsi11_ladder':continue
             if buy['implementation']['type']=='spx_first_round_touch' and symbol!='SPX':continue
             signature=store.signature(buy,sells)
             with store.connect() as db:
@@ -155,6 +156,7 @@ def ranking_rows(items, symbols=SYMBOLS):
                          '平均净收益率':s['mean_return']*100 if s['mean_return'] is not None else None,
                          '胜率':s['win_rate']*100 if s['win_rate'] is not None else None,
                          '盈利笔数':s['profitable_trades'],'笔数':s['trades'],
+                         **__import__('risk_metrics').display(s),
                          '状态':'缺少成交量（不适用）' if r['status']=='unsupported_data' else '预热不足' if r['status']=='insufficient_data' else ('无信号' if s['trades']==0 else '已回测')})
     return rows
 

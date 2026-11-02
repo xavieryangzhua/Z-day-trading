@@ -37,3 +37,6 @@ pytz==2026.4
 tzdata==2026.4
 six==1.17.0
 charset-normalizer==3.5.2
+eventkit==1.0.3
+ib-insync==0.9.86
+nest-asyncio==1.6.0

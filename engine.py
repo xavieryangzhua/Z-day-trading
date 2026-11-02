@@ -9,21 +9,30 @@ import pandas as pd
 import store
 
 from research_pricing import PARAMETERS, prepare_sessions, trade_pricer
+from risk_metrics import TradeRisk
 
 
 def code_snapshot():
     return {name: (store.ROOT / name).read_text() for name in
-            ('engine.py', 'store.py', 'research_pricing.py', 'option_pricing.py')}
+            ('engine.py', 'store.py', 'research_pricing.py', 'option_pricing.py', 'risk_metrics.py')}
 
 DATA = store.ROOT / "data" / "SPY_1min_2025-01-02_2025-04-28.csv"
 
 
 def validate_rule(kind, rule):
     if kind == "buy":
+        if rule.get('type')=='instrument_drop':
+            spec=(rule.get('window'),rule.get('minutes'),rule.get('index_percent'),rule.get('stock_percent'))
+            if spec in (('single',1,.1,.5),('fixed',10,.28,1.5),('fixed',30,.5,2.5)):return
+            raise ValueError('分标的跌幅规则须使用已确认的1/10/30分钟阈值')
+        if "distance_percent" in rule and rule["distance_percent"]!=.0001:raise ValueError("均线距离比例目前固定0.01%")
+        if rule.get("type") in ("rsi11_confirm", "rsi11_ladder"):return
         if rule.get('type') == 'rsi11_below' and rule.get('threshold') in (3,7,10,14,20):return
         if rule.get('type') == 'rsi11_reclaim':return
         if (rule.get('type') == 'percent_drop' and
                 (rule.get('minutes'), rule.get('percent')) in ((1, .1), (3, .2))):return
+        if (rule.get('type') == 'three_minute_drop_by_symbol' and rule.get('index_percent') == .4
+                and rule.get('stock_percent') == .8):return
         if rule.get('type')=='fixed_window_drop' and rule.get('minutes') in (10,30) and rule.get('percent') in (.28,.30,.35,.40,.45,.50):return
         if rule.get('type') in ('five_minute_red5','spx_first_round_touch'):return
         if rule.get("type") in ("rsi14_below3", "rsi14_below10"):
@@ -75,7 +84,14 @@ def validate_rule(kind, rule):
         if rule.get("indicator") in ("vwap", "ema20") and rule.get("confirmation") in ("close", "body"):
             return
     if kind == "sell":
+        fallback_keys=("fallback_take_profit","fallback_stop_loss")
+        if any(k in rule for k in fallback_keys):
+            if rule.get('type') not in ('entry_two_green','entry_gain_pct') or any(rule.get(k)!=.25 for k in fallback_keys):
+                raise ValueError("仅指定条件卖出支持成对的25%研究兜底")
+        if rule.get("type")=="entry_two_green":return
         if rule.get("type") == "option_bracket_10":
+            return
+        if rule.get("type") == "entry_gain_pct" and rule.get("minutes") in (1, 3) and rule.get("threshold") in (0.0005, 0.001):
             return
         if rule.get("type") == "entry_gain" and rule.get("minutes") in (1, 3):
             return
@@ -175,7 +191,7 @@ def add_regime_indicators(bars):
 
 def regime_signals(day, rule):
     if rule['type']=='adx_ten_touch':
-        entries=entry_signals(day,{'type':'ema20_ten_rising_touch','distance':rule['distance']})
+        entries=entry_signals(day,{'type':'ema20_ten_rising_touch','distance':rule['distance'],**{k:rule[k] for k in ('distance_percent','touch_reclaim') if k in rule}})
         filter_=(day.adx14>25)&(day.plus_di>day.minus_di)
         return entries & filter_.shift(1,fill_value=False).to_numpy()
     signals=np.zeros(len(day),dtype=bool)
@@ -284,7 +300,7 @@ def web_entry_signals(day, rule):
                     break
                 confirmed = l[t] <= level+eps and c[t] > level+eps
                 if kind == "fib_confluence":
-                    confirmed &= abs(level-e[t]) <= .10+eps and c[t] >= e[t]-eps
+                    confirmed &= (abs(level-e[t])/e[t] <= rule["distance_percent"]+eps if "distance_percent" in rule else abs(level-e[t]) <= .10+eps) and c[t] >= e[t]-eps
                 if confirmed:
                     if t+1 < len(day): signals[t+1] = True
                     break
@@ -417,7 +433,8 @@ def fixed_time_signals(day, rule):
             streak=streak+1 if block.close.iloc[-1]<block.open.iloc[0] else 0
             trigger=streak>=5
         else:
-            drop=(block.open.iloc[0]-block.close.iloc[-1])/block.open.iloc[0]*100
+            first_open=block.open.iloc[0]
+            drop=(first_open-block.close.iloc[-1])/first_open*100 if first_open>0 else np.nan
             trigger=drop>rule['percent'] or np.isclose(drop,rule['percent'],rtol=0,atol=1e-10)
         if trigger and end in day.index:signals[day.index.get_loc(end)]=True
     return signals
@@ -438,21 +455,60 @@ def spx_round_signals(day):
 
 def entry_signals(day, rule):
     validate_rule("buy", rule)
+    if rule['type']=='instrument_drop':
+        symbol=day.attrs.get('symbol')
+        if symbol is None and 'symbol' in day and day.symbol.nunique()==1:
+            symbol=day.symbol.iloc[0]
+        if symbol=='SPY':return np.zeros(len(day),dtype=bool)
+        if symbol in ('QQQ','SPX'):threshold=rule['index_percent']
+        elif symbol in ('NVDA','TSLA','AAPL','META','MU','GOOGL'):threshold=rule['stock_percent']
+        else:raise ValueError('分标的跌幅规则需要明确且受支持的标的')
+        rule={'type':'fixed_window_drop' if rule['window']=='fixed' else 'percent_drop',
+              'minutes':rule['minutes'],'percent':threshold}
+    if rule['type']=='rsi11_ladder':
+        raise ValueError('分批策略需使用layered_research执行，不能当成单张组合')
+    if rule['type']=='rsi11_confirm':
+        signals=np.zeros(len(day),dtype=bool);armed=False;start=None
+        for i in range(1,len(day)-1):
+            if day.rsi11.iloc[i-1]>=10 and day.rsi11.iloc[i]<10 and not armed:
+                armed=True;start=i
+            elif armed:
+                if i-start>5:armed=False;continue
+                if (day.close.iloc[i]>day.open.iloc[i] and day.close.iloc[i]>day.high.iloc[i-1]
+                        and day.rsi11.iloc[i]>day.rsi11.iloc[i-1]):
+                    signals[i+1]=True;armed=False
+        return signals
     if rule['type'] == 'rsi11_below':
         return (day.rsi11 < rule['threshold']).shift(1, fill_value=False).to_numpy()
     if rule['type'] == 'rsi11_reclaim':
         signal = ((day.rsi11.shift(1) < 30) & (day.rsi11 >= 30)
                   & (day.close > day.open) & (day.close > day.high.shift(1)))
         return signal.shift(1, fill_value=False).to_numpy()
-    if rule['type'] == 'percent_drop':
-        minutes = rule['minutes']
+    if rule['type'] in ('percent_drop', 'three_minute_drop_by_symbol'):
+        differentiated = rule['type'] == 'three_minute_drop_by_symbol'
+        minutes = 3 if differentiated else rule['minutes']
+        if differentiated:
+            symbol = day.attrs.get('symbol')
+            if symbol is None and 'symbol' in day and day.symbol.nunique() == 1:
+                symbol = day.symbol.iloc[0]
+            if symbol in ('QQQ', 'SPY', 'SPX'):
+                threshold = rule['index_percent']
+            elif symbol in ('NVDA', 'TSLA', 'AAPL', 'META', 'MU', 'GOOGL'):
+                threshold = rule['stock_percent']
+            else:
+                raise ValueError('3分钟分标的跌幅规则需要明确且受支持的标的')
+        else:
+            threshold = rule['percent']
         # At entry i, inspect only completed candles i-minutes through i-1.
         first_open = day.open.shift(minutes)
         change = (first_open-day.close.shift(1))/first_open*100
         stamps = pd.Series(day.index, index=day.index)
         complete = stamps.diff().eq(pd.Timedelta(minutes=1)).rolling(minutes).sum().eq(minutes)
         same_day = pd.Series(day.index.date, index=day.index).eq(pd.Series(day.index.date, index=day.index).shift(minutes))
-        return ((change.ge(rule['percent']) | np.isclose(change, rule['percent'], rtol=0, atol=1e-10))
+        # Treat roundoff within 1e-10 percentage points as equality; strict rules exclude it.
+        equal = np.isclose(change, threshold, rtol=0, atol=1e-10)
+        triggered = (change.gt(threshold) & ~equal) if differentiated else (change.ge(threshold) | equal)
+        return (triggered
                 & first_open.gt(0) & complete & same_day).fillna(False).to_numpy()
     if rule['type'] in ('fixed_window_drop','five_minute_red5'):return fixed_time_signals(day,rule)
     if rule['type']=='spx_first_round_touch':return spx_round_signals(day)
@@ -471,7 +527,7 @@ def entry_signals(day, rule):
         rising = (e > e.shift(1)).shift(1, fill_value=False).rolling(10).sum() == 10
         distance = np.maximum(np.maximum(day.low - e, e - day.high), 0)
         signal = rising & (day.close < day.open) & (day.close >= e)
-        signal &= strict_near(distance, rule["distance"])
+        signal &= ((day.low<=e)&(day.high>=e) if rule.get("touch_reclaim") else strict_near((day.low-e).abs()/e if "distance_percent" in rule else distance,rule.get("distance_percent",rule["distance"])))
         return signal.shift(1, fill_value=False).to_numpy()
     if rule["type"] == "ema20_rise_range_touch":
         e = day.ema20
@@ -493,7 +549,7 @@ def entry_signals(day, rule):
         rising = line > line.shift(5)
         above = (day.close > line).shift(1).rolling(5).sum() == 5
         pullback = above & rising & (day.close < day.open) & (day.close >= line)
-        pullback &= (day.low - line).abs() <= 0.10 + 1e-10
+        pullback &= ((day.low-line).abs()/line <= rule["distance_percent"]+1e-12 if "distance_percent" in rule else (day.low-line).abs() <= 0.10+1e-10)
         signal = pullback.shift(1, fill_value=False) & rising & (day.close > day.open)
         signal &= (day.close > day.high.shift(1)) & (day.close > line)
         return signal.shift(1, fill_value=False).to_numpy()
@@ -521,7 +577,7 @@ def entry_signals(day, rule):
             line = day[f"ema{rule['period']}"]
             above = ((day.close > day.ema20) & (day.close > line)).shift(1).rolling(5).sum() == 5
             pullback = rising & above & (day.close < day.open)
-            pullback &= (day.low - line).abs() <= 0.10 + 1e-10
+            pullback &= ((day.low-line).abs()/line <= rule["distance_percent"]+1e-12 if "distance_percent" in rule else (day.low-line).abs() <= 0.10+1e-10)
             pullback &= (day.close >= line) & (day.close >= day.ema20)
             signal = pullback.shift(1, fill_value=False) & rising & (day.close > day.open)
             signal &= (day.close > day.high.shift(1)) & (day.close > line) & (day.close > day.ema20)
@@ -540,7 +596,7 @@ def entry_signals(day, rule):
         line = day[f"ema{rule['period']}"]
         prior_above = (day.close > line).shift(1).rolling(5).sum() == 5
         # Tiny tolerance only for binary floating-point representation of $0.10.
-        near = (day.close - line).abs() <= 0.10 + 1e-10
+        near = ((day.low-line).abs()/line < rule["distance_percent"]-1e-12)&(day.close>=line) if "distance_percent" in rule else (day.close-line).abs() <= 0.10+1e-10
         signal = prior_above & (day.close < day.open) & near
         return signal.shift(1, fill_value=False).to_numpy()
     if rule["type"] == "red_count":
@@ -563,9 +619,20 @@ def entry_signals(day, rule):
     return (first.shift(2, fill_value=False) & confirmation.shift(1, fill_value=False)).to_numpy()
 
 
-def exit_trade(day, entry, rule, pricing=None):
+def _strategy_exit(day, entry, rule, pricing=None):
     validate_rule("sell", rule)
     last = len(day) - 1
+    if rule['type']=='entry_two_green':
+        target=entry+1
+        if target<=last and (day.close.iloc[entry:target+1]>day.open.iloc[entry:target+1]).all():
+            return target,float(day.close.iloc[target]),day.index[target]+pd.Timedelta(minutes=1),'entry_two_green'
+        return last,float(day.close.iloc[last]),day.index[last]+pd.Timedelta(minutes=1),'session_close'
+    if rule["type"] == "entry_gain_pct":
+        target = entry + rule["minutes"] - 1
+        base = float(day.open.iloc[entry])
+        if target <= last and base > 0 and (float(day.close.iloc[target]) / base - 1) > rule['threshold'] + 1e-12:
+            return target, float(day.close.iloc[target]), day.index[target] + pd.Timedelta(minutes=1), "entry_gain_pct"
+        return last, float(day.close.iloc[last]), day.index[last] + pd.Timedelta(minutes=1), "session_close"
     if rule["type"] == "entry_gain":
         target = entry + rule["minutes"] - 1
         if target <= last and day.close.iloc[target] - day.open.iloc[entry] > 0.25:
@@ -594,6 +661,30 @@ def exit_trade(day, entry, rule, pricing=None):
     return last, float(day.close.iloc[last]), day.index[last] + pd.Timedelta(minutes=1), "session_close"
 
 
+def exit_trade(day, entry, rule, pricing=None, rails=None):
+    result=_strategy_exit(day,entry,rule,pricing)
+    if pricing is not None and rule.get('fallback_take_profit') is not None and result[3]=='session_close':
+        # Finish the designated candle check first. Only a failed condition
+        # activates the research fallback; fixed holds are never affected.
+        start=entry+(1 if rule['type']=='entry_two_green' else rule['minutes']-1)
+        for i in range(start,len(day)):
+            gain=pricing(i)/pricing.entry_quote-1
+            if gain>=rule['fallback_take_profit']-1e-12:
+                return i,float(day.close.iloc[i]),day.index[i]+pd.Timedelta(minutes=1),'fallback_take_profit'
+            if gain<=-rule['fallback_stop_loss']+1e-12:
+                return i,float(day.close.iloc[i]),day.index[i]+pd.Timedelta(minutes=1),'fallback_stop_loss'
+    if rails is not None:
+        if pricing is None:raise ValueError('Option pricing required for global exits')
+        tp,sl=rails
+        for i in range(entry,result[0]+1):
+            gain=pricing(i)/pricing.entry_quote-1
+            if gain>=tp-1e-12:
+                return i,float(day.close.iloc[i]),day.index[i]+pd.Timedelta(minutes=1),'global_take_profit'
+            if gain<=-sl+1e-12:
+                return i,float(day.close.iloc[i]),day.index[i]+pd.Timedelta(minutes=1),'global_stop_loss'
+    return result
+
+
 def calculate_trade(entry_price, exit_price, minutes):
     option_exit = max(0.0, 2.0 + 0.5 * (exit_price - entry_price) - 0.01 * minutes)
     net = (option_exit - 2.0) * 100 - 2.0
@@ -611,13 +702,14 @@ def backtest(bars, buy, sells, *, legacy=False):
         rule = sell["implementation"]
         validate_rule("sell", rule)
         sample = []
+        risk=TradeRisk()
         for day, hv, entries in sessions:
             busy_until = -1
             for entry in entries:
                 if entry <= busy_until:
                     continue
                 pricing = None if legacy else trade_pricer(day, entry, hv, bars.attrs.get("symbol", "SPY"))
-                index, price, exit_time, reason = exit_trade(day, entry, rule, pricing)
+                index, price, exit_time, reason = exit_trade(day, entry, rule, pricing,rails=None)
                 busy_until = index
                 entry_time = day.index[entry]
                 minutes = (exit_time - entry_time).total_seconds() / 60
@@ -629,7 +721,10 @@ def backtest(bars, buy, sells, *, legacy=False):
                     option_exit = pricing(index)
                     net = (option_exit - pricing.entry_quote) * 100 - 2
                     ret = net / (pricing.entry_quote * 100)
-                    details = pricing.details
+                    details = dict(pricing.details)
+                    path=[pricing(j)*100-2 for j in range(entry,index+1)]
+                    details.update(risk.add(pricing.entry_quote*100,[pricing.entry_quote*100-2,*path],net))
+                    details['max_adverse_price_return']=max(0.,1-min(pricing.entry_quote*100,min(path)+2)/(pricing.entry_quote*100))
                 sample.append(dict(sell_id=sell["id"], entry_time=entry_time.isoformat(),
                                    exit_time=exit_time.isoformat(), entry_price=entry_price,
                                    exit_price=price, minutes=minutes, exit_reason=reason,
@@ -637,7 +732,7 @@ def backtest(bars, buy, sells, *, legacy=False):
         trades.extend(sample)
         summaries.append(dict(sell_id=sell["id"], name=sell["name"], version=sell["version"],
                               trades=len(sample), mean_return=float(np.mean([t["net_return"] for t in sample])) if sample else None,
-                              win_rate=sum(t["net_profit"] > 0 for t in sample) / len(sample) if sample else None))
+                              win_rate=sum(t["net_profit"] > 0 for t in sample) / len(sample) if sample else None, **risk.summary(), max_adverse_price_return=max((t['max_adverse_price_return'] for t in sample if 'max_adverse_price_return' in t),default=None)))
     return summaries, trades
 
 
@@ -657,7 +752,7 @@ def run_pending():
         completed, errors = [], []
         code = code_snapshot()
         for buy in buys:
-            if (buy.get('implementation') or {}).get('type')=='spx_first_round_touch':continue
+            if (buy.get('implementation') or {}).get('type') in ('spx_first_round_touch','rsi11_ladder'):continue
             try:
                 if not store.ready(buy):
                     raise ValueError("description 尚未实现，请让 Codex 读取并实现。")

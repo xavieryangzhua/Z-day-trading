@@ -130,6 +130,24 @@ def ready(item):
     return bool(item.get("implementation")) and item.get("implementation_hash") == description_hash(item)
 
 
+def archive_buy(idea_id):
+    """Remove a current buy idea, preserving a recoverable catalog and historical runs."""
+    with locked():
+        items = _read()
+        item = next((x for x in items if x['id'] == idea_id), None)
+        if item is None:
+            return None
+        if item['kind'] != 'buy':
+            raise ValueError('此归档接口仅用于买入想法。')
+        folder = HOME / 'backups' / ('archive-buy-' + uuid.uuid4().hex)
+        folder.mkdir(parents=True)
+        (folder / 'ideas.json').write_text(json.dumps(items, ensure_ascii=False, indent=2))
+        _write([x for x in items if x['id'] != idea_id])
+        with connect() as db:
+            db.execute('DELETE FROM ideas WHERE id=?', (idea_id,))
+        return folder
+
+
 def signature(buy, sells):
     return digest([{k: x.get(k) for k in ("id", "version", "description", "implementation")}
                    for x in [buy, *sells]])
