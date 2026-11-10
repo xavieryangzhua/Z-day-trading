@@ -28,7 +28,7 @@ def price_cap_fields(settings,namespace='paper_today',title='每张期权的买�
             value=columns[i%4].number_input(s+' 权利金上限（美元/张，严格小于）',min_value=1. if s=='SPX' else 0.,
                 max_value=400. if s=='SPX' else 100000.,value=float(saved.get(s,0)),step=10.,key=namespace+'_price_cap_'+s)
             if value:caps[s]=value
-        st.caption('SPX平值合约超预算时，在有限范围内选择最近且价格合规的价外Call；其他标的仍选平值，超预算跳过。找不到合规合约就不买。')
+        st.caption('SPX平值合约超预算时，在有限范围内选择最近且价格合规的价外Call；启用预算内价外选约时，QQQ和个股也检查同一到期日最近24个价外Call。找不到合规合约就不买。')
     return caps
 
 

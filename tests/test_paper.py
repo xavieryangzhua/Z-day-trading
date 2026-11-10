@@ -96,7 +96,8 @@ def test_sell_requires_owned_long_position():
 
 def test_trading_page_controls_without_starting_orders(monkeypatch,tmp_path):
     from streamlit.testing.v1 import AppTest
-    import trading_ui
+    import trading_ui,live_profile
+    monkeypatch.setattr(live_profile,'runtime_dir',lambda:tmp_path/'live')
     monkeypatch.setattr(book.store,'HOME',tmp_path)
     monkeypatch.setattr(trading_ui,'eligible',lambda:[])
     app=AppTest.from_string("import trading_ui\ntrading_ui.render('Paper 交易')").run()
@@ -105,7 +106,7 @@ def test_trading_page_controls_without_starting_orders(monkeypatch,tmp_path):
     assert list(app.multiselect[0].value)==['SPX']
     assert any(x.label=='启动 IBKR Paper' for x in app.button)
     app=AppTest.from_string("import trading_ui\ntrading_ui.render('Live 交易')").run()
-    assert not app.exception and not app.button
+    assert not app.exception and next(b for b in app.button if b.label=='启动真实 Live 交易').disabled
 
 
 def test_broker_permission_errors_block_execution():

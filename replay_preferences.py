@@ -4,10 +4,11 @@ import json
 from datetime import datetime, timezone
 
 import store
+import shared_parameters
 
 FIELDS = ('date_mode', 'symbols', 'threshold_mode', 'take_profit', 'stop_loss', 'strategy_exit',
           'allow_download', 'stop_loss_exempt_fixed_minutes', 'symbol_quantity_caps',
-          'quantity_policy', 'use_specific_exits', 'execution_overrides')
+          'quantity_policy', 'use_specific_exits', 'execution_overrides', 'option_expiry', 'budget_otm_all_symbols', 'allow_spx_multiple_entries', 'option_price_caps')
 DATE_MODES = ('最近完整交易周','单日','选择某周','日期范围','选择多个交易日')
 
 
@@ -17,14 +18,14 @@ def path():
 
 def load():
     if not path().exists():
-        return {}
+        return shared_parameters.overlay({})
     record = json.loads(path().read_text())
     if record.get('version') != 1 or not isinstance(record.get('config'),dict):
         raise ValueError('历史回放默认参数文件格式无效。')
-    return copy.deepcopy(record['config'])
+    return shared_parameters.overlay(record['config'])
 
 
-def save(config, date_mode='最近完整交易周'):
+def save(config, date_mode='最近完整交易周', expected_revision=None):
     from replay_engine import validate
     validate(config)
     if date_mode not in DATE_MODES:
@@ -34,6 +35,8 @@ def save(config, date_mode='最近完整交易周'):
     # Retain explicit date selections for non-relative modes; labels are never reused.
     if date_mode != '最近完整交易周':
         values['dates'] = list(config['dates'])
+    if shared_parameters.read() is not None:
+        shared_parameters.save(values,'本地script',expected_revision)
     record = dict(version=1, saved_at=datetime.now(timezone.utc).isoformat(), config=values)
     store.HOME.mkdir(parents=True, exist_ok=True)
     temporary = path().with_suffix('.tmp')

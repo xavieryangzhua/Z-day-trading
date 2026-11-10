@@ -1,0 +1,86 @@
+"""Live adapter reuses Paper execution; account and repository remain isolated."""
+import asyncio
+import json
+import math
+import sys
+from datetime import datetime, timezone
+
+# ib_insync needs a loop when launched outside Streamlit's main thread.
+if __name__=='__main__':asyncio.set_event_loop(asyncio.new_event_loop())
+from ib_insync import IB
+import live_profile as profile
+from paper_profile_worker import ProfileWorker
+
+
+def usd_cash(rows, account):
+    """Verified USD currency-ledger cash only; never use base-currency buying power."""
+    balances=[]
+    for row in rows:
+        if row.account!=account or row.currency!='USD' or row.tag.removeprefix('$LEDGER-') not in ('CashBalance','TotalCashBalance'):
+            continue
+        try:value=float(row.value)
+        except (TypeError,ValueError):continue
+        if math.isfinite(value) and abs(value)<sys.float_info.max:balances.append(value)
+    return min(balances) if balances else None
+
+
+class LiveWorker(ProfileWorker):
+    book = profile.repository()
+    environment_label = 'LIVE 实盘'
+
+    def execution_snapshot(self):
+        return profile.code_snapshot()
+
+    def connect_broker(self):
+        profile.validate(self.config)
+        self.ib.connect(self.config['host'],self.config['port'],clientId=profile.CLIENT_ID,readonly=False,timeout=15)
+
+    def resolve_account(self):
+        return profile.account_identity(self.ib.managedAccounts(),self.config['account'])
+
+    def guard(self,contract):
+        profile.endpoint(self.config.get('port'),self.config.get('account'))
+        if (self.config.get('environment')!='live' or self.config.get('live_confirmation')!='LIVE '+self.config['account'] or
+            self.ib.client.host!='127.0.0.1' or self.ib.client.port!=self.config['port'] or self.ib.client.clientId!=profile.CLIENT_ID):
+            raise RuntimeError('Live订单连接身份改变，禁止提交。')
+        if contract.currency!='USD':raise ValueError('Live仅支持美元报价的标准Call。')
+        super().guard(contract)
+
+    def broker_cash_balances(self):
+        cash=usd_cash(self.ib.accountValues(),self.account)
+        return [] if cash is None else [cash]
+
+    def ledger(self):
+        if self.config.get('funding_mode')!='usd_cash':raise ValueError('Live不允许模拟融资口径。')
+        result=super().ledger()
+        # Both actual USD cash and account AvailableFunds constrain new orders.
+        # EUR AvailableFunds may be converted using real-time FX; USD cash is
+        # still a separate ceiling, so this never authorizes USD borrowing.
+        result['available_cash']=min(result['available_cash'],max(0.,self.account_funds_usd()-result['reserved']))
+        return result
+
+
+def probe(port,account):
+    profile.endpoint(port,account)
+    ib=IB();ib.RequestTimeout=10
+    try:
+        ib.connect('127.0.0.1',port,clientId=profile.CLIENT_ID+1,readonly=True,timeout=8)
+        profile.account_identity(ib.managedAccounts(),account)
+        ib.reqAllOpenOrders();ib.reqPositions()
+        flat=not any(p.account==account and p.position for p in ib.positions()) and not any(
+            t.order.account==account and not t.isDone() for t in ib.openTrades())
+        cash=usd_cash(ib.accountValues(),account)
+        return dict(connected=True,readonly=True,account=account,port=port,time=datetime.now(timezone.utc).isoformat(),
+                    flat=flat,usd_cash=cash,
+                    message='Live账户身份已验证；本次只读检查未下单。行情、选约和资金在启动时重新核验。')
+    except Exception as exc:return dict(connected=False,readonly=True,message=str(exc))
+    finally:ib.disconnect()
+
+
+if __name__=='__main__':
+    if len(sys.argv)==4 and sys.argv[1]=='--probe':
+        print(json.dumps(probe(int(sys.argv[2]),sys.argv[3]),ensure_ascii=False))
+    elif len(sys.argv)==2:
+        from paper_worker import run_session
+        run_session(sys.argv[1],LiveWorker.book,LiveWorker,profile.runtime_dir()/'live-worker.lock')
+    else:raise SystemExit('需要Live会话ID或--probe PORT ACCOUNT')

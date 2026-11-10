@@ -2,21 +2,32 @@
 import copy
 import json
 import math
-from decimal import Decimal
 from datetime import datetime
 
 import replay_parameters as parameters
 import replay_preferences
 import store
+import shared_parameters
+from decimal import Decimal, InvalidOperation
 from replay_data import NY, SYMBOLS
 from replay_engine import stop_loss_exempt, window_allows
+
+def principal(value=3000.):
+    try:
+        valid=(type(value) in (int,float) and math.isfinite(value) and value>=2000 and
+               Decimal(str(value)) == Decimal(str(value)).quantize(Decimal('.01')))
+    except (InvalidOperation,OverflowError):
+        valid=False
+    if not valid:
+        raise ValueError('策略初始本金须为至少2000美元的有限金额，最多两位小数。')
+    return float(value)
 
 PROFILE = 'local_script_v1'
 
 
 def code_snapshot():
     names=('paper_profile.py','paper_profile_worker.py','paper_worker.py','paper_store.py','paper_control.py',
-           'replay_parameters.py','paper_logic.py','engine.py')
+           'replay_parameters.py','paper_logic.py','engine.py','option_expiry.py','shared_parameters.py','replay_engine.py','replay_data.py')
     return {name:(store.ROOT/name).read_text() for name in names}
 
 
@@ -46,23 +57,18 @@ def unpack(config):
 def defaults():
     path = store.HOME/'paper-defaults.json'
     settings=json.loads(path.read_text()) if path.exists() else replay_preferences.load()
+    settings=shared_parameters.overlay(settings)
     if settings:settings['option_price_caps']=price_caps(settings)
     return settings
 
 
+
 def price_caps(settings):
-    caps=settings.get('option_price_caps',{})
-    if not isinstance(caps,dict) or not set(caps)<=set(SYMBOLS):raise ValueError('期权价格上限标的无效。')
-    if any(not parameters.positive(v) for v in caps.values()):raise ValueError('期权价格上限须为正数；不限请移除该标的设置。')
-    result={'SPX':400.,**caps}
-    if result['SPX']>400:raise ValueError('SPX每张权利金必须严格小于400美元，上限不可超过400。')
-    return result
+    return parameters.option_price_caps(settings)
 
 
 def premium_allowed(config,symbol,unit_price):
-    if not parameters.positive(unit_price):return False
-    cap=price_caps(config.get('execution_settings',{})).get(symbol)
-    return cap is None or Decimal(str(unit_price))*100<Decimal(str(cap))
+    return parameters.premium_allowed(config.get('execution_settings',{}),symbol,unit_price)
 
 
 def check_premium(config,symbol,unit_price):
@@ -72,13 +78,17 @@ def check_premium(config,symbol,unit_price):
         raise ValueError(f'{symbol} 买入权利金${unit_price*100:.2f}/张未满足严格小于${cap:g}/张（不含手续费）。')
 
 
-def save_defaults(settings):
+def save_defaults(settings, expected_revision=None):
     parameters.validate(settings)
+    initial=principal(settings.get('initial_cash',3000.))
     payload = {key:copy.deepcopy(settings[key]) for key in replay_preferences.FIELDS
                if key in settings and key not in ('date_mode','allow_download')}
     if settings.get('funding_mode') not in (None,'usd_cash','account_funds'):raise ValueError('资金口径无效。')
     payload['funding_mode']=settings.get('funding_mode','usd_cash')
+    payload['initial_cash']=initial
     payload['option_price_caps']=price_caps(settings)
+    if shared_parameters.read() is not None:
+        shared_parameters.save(payload,'Paper',expected_revision)
     store.HOME.mkdir(parents=True,exist_ok=True)
     path=store.HOME/'paper-defaults.json';tmp=path.with_suffix('.tmp')
     tmp.write_text(json.dumps(payload,ensure_ascii=False,indent=2)+'\n');tmp.replace(path)
@@ -91,8 +101,8 @@ def build(settings, combos, auto_trade=True, funding_mode=None):
     funding_mode=funding_mode or selected_funding
     for key in ('dates','date_mode','label','allow_download'):settings.pop(key,None)
     return dict(execution_profile=PROFILE,execution_settings=settings,funding_mode=funding_mode,
-        trade_date=datetime.now(NY).date().isoformat(),initial_cash=3000.,equity_floor=2000.,
-        fee_estimate_per_side=1.,quantity=1,port=4002,expiry='0DTE',strike='ATM',
+        trade_date=datetime.now(NY).date().isoformat(),initial_cash=principal(settings.get('initial_cash',3000.)),equity_floor=2000.,
+        fee_estimate_per_side=1.,quantity=1,port=4002,expiry='RANGE' if 'option_expiry' in settings else '0DTE',strike='ATM',
         symbols=list(settings['symbols']),auto_trade=auto_trade,entry_type='LMT',exit_type='MKT',
         entry_offset=0.,exit_offset=0.,tif='DAY',
         take_profit=settings.get('take_profit')/100 if settings.get('take_profit') is not None and settings['threshold_mode']=='percent' else None,
@@ -103,12 +113,21 @@ def build(settings, combos, auto_trade=True, funding_mode=None):
 def validate(config):
     settings=config.get('execution_settings',{})
     parameters.validate(settings)
+    if type(config.get('allow_spx_multiple_entries',False)) is not bool:
+        raise ValueError('SPX多笔持仓开关无效。')
+    if type(config.get('spx_prequote',False)) is not bool:
+        raise ValueError('SPX选约预热开关无效。')
     price_caps(settings)
+    import option_expiry
+    option_expiry.policy(settings)
+    if config.get('expiry')!=('RANGE' if 'option_expiry' in settings else '0DTE'):raise ValueError('到期模式与执行参数不一致。')
     if config.get('funding_mode','usd_cash') not in ('usd_cash','account_funds'):raise ValueError('资金口径无效。')
     if config.get('trade_date')!=datetime.now(NY).date().isoformat():raise ValueError('Paper配置仅限当前纽约交易日，请重新启动新会话。')
-    if config.get('initial_cash')!=3000. or config.get('equity_floor')!=2000.:raise ValueError('策略额度须为3000美元，禁开仓权益线2000美元。')
+    if config.get('initial_cash')!=principal(settings.get('initial_cash',3000.)):
+        raise ValueError('独立会话本金与保存的执行参数不一致。')
+    if config.get('equity_floor')!=2000.:raise ValueError('禁开仓权益线须为2000美元。')
     if config.get('fee_estimate_per_side')!=1.:raise ValueError('Paper资金预留每边每张1美元估算费；结算使用实际佣金。')
-    if config.get('strike')!='ATM' or config.get('entry_type')!='LMT':raise ValueError('同步方案仅支持当日平值优先、SPX超预算转价外Call及限价买入。')
+    if config.get('strike')!='ATM' or config.get('entry_type')!='LMT':raise ValueError('同步方案仅支持指定到期范围平值优先、各标的超预算转价外Call及限价买入。')
     if not config.get('symbols') or not set(config['symbols'])<=set(SYMBOLS) or config['symbols']!=settings.get('symbols'):raise ValueError('Paper标的与同步配置不一致。')
     if settings.get('threshold_mode') not in ('percent','dollars'):raise ValueError('风控单位无效。')
     for key in ('take_profit','stop_loss'):

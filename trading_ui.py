@@ -158,7 +158,8 @@ def render(page):
             st.info('暂无行情数据库。')
         st.caption('1分钟正常交易时段数据；历史研究结果在「结果」「排名」和「个股排名」。')
     elif page == 'Live 交易':
-        st.info('Live 交易尚未启用。')
+        from live_ui import render as render_live
+        render_live()
     elif page == '模拟交易结果':
         render_results()
     elif page == '本地 script 交易':
@@ -268,8 +269,9 @@ def paper_market_status():
     st.caption('下方会话日志保留当时状态；重新登录不会自动恢复已失败的会话。启动时会重新核验行情、合约与资金。')
 
 
-def paper_position_controls(session,trade,healthy,synced):
-    import paper_store as book
+def paper_position_controls(session,trade,healthy,synced,repository=None):
+    import paper_store
+    book=repository or paper_store
     p=trade['payload'];tid=trade['id'];symbol=trade['symbol'];c=session['config']
     web_controls=c.get('web_controls',1)>=2
     editable=synced and c.get('web_controls',0)>=4
@@ -337,7 +339,7 @@ def paper_account_summary(session,totals):
     if totals['invalid_positions']:st.error('成交记录中的卖出张数超过买入，暂停显示总净值，请核对订单。')
 
 
-def paper_recent_fills(session,totals):
+def paper_recent_fills(session,totals,ledger_path=None):
     with st.expander(f"已成交记录 · 本会话共{totals['fill_count']}条",expanded=True):
         if not totals['fill_count']:
             st.caption('尚无实际成交；未成交挂单不列入此表。')
@@ -345,7 +347,7 @@ def paper_recent_fills(session,totals):
         pages=max(1,(totals['fill_count']+49)//50);key='paper_fill_page_'+session['id']
         if key in st.session_state and st.session_state[key]>pages:st.session_state[key]=pages
         page=st.number_input('成交记录页码',1,pages,1,key=key)
-        fills=ui_data.paper_fill_page(session,page)
+        fills=ui_data.paper_fill_page(session,page,ledger_path=ledger_path)
         def direction(f):
             if f.get('reconciliation_purpose')=='manual_short_cover':return '买入（回补空头）'
             if f.get('order_type')=='成交已核验；最终委托条件未核验':return '卖出（核账补记）'
@@ -355,7 +357,7 @@ def paper_recent_fills(session,totals):
                '张数':f['quantity'],'成交价 / 单位 ($)':f['price'],'成交金额 ($)':f['amount'],
                '手续费 ($)':f['fee'],'费用状态':'估算' if f['fee_estimated'] else '已确认',
                '卖出原因':f['reason'] if f['role']!='entry' else '—'} for f in fills]
-        st.caption('仅实际成交回报，包含部分成交；最新在前，每页最多50条。完整交易历史也可在「模拟交易结果」查看。')
+        st.caption('仅实际成交回报，包含部分成交；最新在前，每页最多50条。'+('Live历史记录在本页选择会话查看。' if ledger_path else '完整交易历史也可在「模拟交易结果」查看。'))
         st.dataframe(pd.DataFrame(rows),hide_index=True,width='stretch',height=min(320,36+35*len(rows)),
             column_config={'张数':st.column_config.NumberColumn(format='%d'),
                            '成交价 / 单位 ($)':st.column_config.NumberColumn(format='$%.4f'),

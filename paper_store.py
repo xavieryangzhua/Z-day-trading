@@ -96,11 +96,12 @@ def effective_stop(config, combo):
 
 
 def validate(config):
+    if config.get('environment','paper')!='paper':raise ValueError('Paper账本拒绝Live配置。')
     from paper_profile import is_profile,validate as validate_profile
     if is_profile(config):validate_profile(config)
     if config.get('quantity')!=1:raise ValueError('本次授权仅每次1张。')
     if config.get('port')!=4002:raise ValueError('仅允许本机4002 Paper端口。')
-    if config.get('expiry')!='0DTE' or config.get('strike') not in ('ATM','OTM_BUDGET'):raise ValueError('仅当日到期、最接近平值Call。')
+    if (config.get('expiry')!='0DTE' and not (is_profile(config) and config.get('expiry')=='RANGE')) or config.get('strike') not in ('ATM','OTM_BUDGET'):raise ValueError('仅当日到期、最接近平值Call。')
     if not config.get('symbols') or not set(config['symbols'])<=set(SYMBOLS):raise ValueError('请选择标的。')
     if config.get('entry_type') not in ('LMT','MKT') or config.get('exit_type') not in ('LMT','MKT'):raise ValueError('不支持的订单类型。')
     if config.get('tif') not in ('DAY','IOC'):raise ValueError('只允许DAY/IOC订单。')

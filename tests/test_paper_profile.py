@@ -50,7 +50,7 @@ def worker(monkeypatch,tmp_path=None):
     w=object.__new__(ProfileWorker)
     w.config=profile.build(settings(),[combo(),combo('NVDA'),combo('SPX')])
     w.sid='session';w.account='DU123';w.date=now.astimezone(profile.NY).date()
-    w.active={};w.completed=[];w.logs=[];w.log=w.logs.append;w.persist=lambda p:None
+    w.active={};w.completed=[];w.feeds={};w.logs=[];w.log=w.logs.append;w.persist=lambda p:None
     orders=[]
     def placed(c,o):
         orders.append(o);t=trade(done=False);t.order=o;o.trade=t;return t
@@ -90,7 +90,7 @@ def test_monitoring_follows_entry_window_without_idle_stock_heartbeats(monkeypat
     w.feeds={s:feed for s in ('QQQ','MU','SPX')}
     entries,monitored=w.monitoring_feeds(now,'run')
     assert list(entries)==list(monitored)==expected
-    w.active={'MU':{}}
+    w.active={'MU':{'symbol':'MU'}}
     entries,monitored=w.monitoring_feeds(now,'run')
     assert list(entries)==expected and 'MU' in monitored
     entries,monitored=w.monitoring_feeds(now,'stop')

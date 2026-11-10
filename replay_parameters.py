@@ -1,5 +1,6 @@
 """Pure, per-entry execution settings shared by local replay and synced Paper."""
 import math
+from decimal import Decimal
 
 DEFAULT_QUANTITY = dict(mode='tiered', all_in_return=80., all_in_win=80., all_in_operator='any',
     tier_return=50., tier_win=60., tier_operator='any', tier_quantity=3, base_quantity=1,
@@ -10,6 +11,22 @@ SCOPES = ('symbols', 'buys', 'combinations')
 
 def positive(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def option_price_caps(settings):
+    from replay_data import SYMBOLS
+    caps=settings.get('option_price_caps',{})
+    if not isinstance(caps,dict) or not set(caps)<=set(SYMBOLS):raise ValueError('期权价格上限标的无效。')
+    if any(not positive(v) for v in caps.values()):raise ValueError('期权价格上限须为正数；不限请移除该标的设置。')
+    result={'SPX':400.,**caps}
+    if result['SPX']>400:raise ValueError('SPX每张权利金必须严格小于400美元，上限不可超过400。')
+    return result
+
+
+def premium_allowed(settings,symbol,unit_price):
+    if not positive(unit_price):return False
+    cap=option_price_caps(settings).get(symbol)
+    return cap is None or Decimal(str(unit_price))*100<Decimal(str(cap))
 
 
 def validate_quantity(policy):
