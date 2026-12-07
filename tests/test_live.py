@@ -321,3 +321,15 @@ def test_live_history_isolated_from_paper_and_uses_new_york_day(isolated):
     assert table['净盈亏 ($)'].tolist()==[98.]
     next(w for w in app.checkbox if w.label=='查看单笔订单回报').check().run()
     assert not app.exception and app.json
+
+
+def test_currency_ledger_cash_is_scoped_and_unknown_is_not_zero():
+    from live_worker import usd_cash
+    def row(tag,value,account='U123',currency='USD'):
+        return NS(account=account,currency=currency,tag=tag,value=value)
+    rows=[row('CashBalance',700,'U456'),row('CashBalance',800,currency='BASE'),
+          row('AvailableFunds',600),row('CashBalance',float('nan'))]
+    assert usd_cash(rows,'U123') is None
+    rows.append(row('$LEDGER-CashBalance','42.10'))
+    assert usd_cash(rows,'U123')==42.10
+    assert usd_cash([*rows,row('$LEDGER-TotalCashBalance','0')],'U123')==0

@@ -106,7 +106,7 @@ def render():
         with st.expander('会话参数快照'):st.json(ui_data.live_dashboard(sid)[0]['config']['execution_settings'])
     revision=shared_parameters.refresh_widgets('live',('live_setup_',))
     settings=profile.defaults()
-    if not settings.get('symbols'):st.info('请先保存Paper共享交易规则。');return
+    if not settings.get('symbols'):st.info('首次配置：请选择交易标的，并核对仓位与止盈止损。')
     st.subheader('下一实盘会话设置' if busy else '实盘配置')
     st.caption('交易规则在Paper、本地script和Live间共享；保存只影响后续新会话。实盘本金、连接和账户独立，当前会话不热更新。')
     cash=st.number_input('Live策略初始本金（美元）',min_value=2000.,value=float(settings.get('initial_cash',3000.)),step=100.,format='%.2f',key='live_setup_cash')

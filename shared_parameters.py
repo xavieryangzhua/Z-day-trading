@@ -34,7 +34,7 @@ def overlay(values):
     record=read()
     if record is None:return values
     for key in FIELDS:values.pop(key,None)
-    values.update(copy.deepcopy(record['rules']))
+    values.update({k:copy.deepcopy(v) for k,v in record['rules'].items() if k in FIELDS})
     return values
 
 
@@ -52,6 +52,8 @@ def save(values, source, expected_revision=None):
         fcntl.flock(lock,fcntl.LOCK_EX)
         if expected_revision is not None and expected_revision!=revision():
             raise ValueError('共享参数已在另一页面更新，请重新载入后保存。')
+        prior=read() or {'rules':{}}
+        rules={**{k:v for k,v in prior['rules'].items() if k not in FIELDS},**rules}
         record=dict(version=1,saved_at=datetime.now(timezone.utc).isoformat(),source=source,rules=rules)
         fd,temp=tempfile.mkstemp(prefix='.trading-defaults-',dir=store.HOME)
         try:

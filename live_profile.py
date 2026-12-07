@@ -6,6 +6,7 @@ from pathlib import Path
 
 import store
 import paper_profile
+import shared_parameters
 from paper_capital import principal
 
 CLIENT_ID = 307
@@ -24,7 +25,8 @@ def database_path():
 def defaults():
     file=store.HOME/'live-defaults.json'
     own=json.loads(file.read_text()) if file.exists() else {}
-    values=paper_profile.defaults()
+    values=paper_profile.defaults() or dict(symbols=[],threshold_mode='percent',take_profit=25.,stop_loss=20.,strategy_exit=True)
+    values={k:v for k,v in values.items() if k in shared_parameters.FIELDS}
     values.update(initial_cash=principal(own.get('initial_cash',3000.)),
                   host='127.0.0.1',port=own.get('port'),account=own.get('account',''),
                   funding_mode=own.get('funding_mode','usd_cash'))

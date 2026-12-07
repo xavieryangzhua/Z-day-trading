@@ -41,4 +41,4 @@ def render(settings, namespace):
         stop_loss_exempt_fixed_minutes=exempt,symbol_quantity_caps=caps,quantity_policy=quantity,
         option_price_caps=price_caps,return_risk=return_bands,
         use_specific_exits=use_specific,execution_overrides=overrides)
-    return values,pending
+    return values,pending or not selected

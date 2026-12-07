@@ -14,6 +14,18 @@ from paper_profile_worker import ProfileWorker
 
 from broker_funding import available_funds_usd
 
+def usd_cash(rows, account):
+    """Verified USD currency-ledger cash only; never use base-currency buying power."""
+    balances=[]
+    for row in rows:
+        if row.account!=account or row.currency!='USD' or row.tag.removeprefix('$LEDGER-') not in ('CashBalance','TotalCashBalance'):
+            continue
+        try:value=float(row.value)
+        except (TypeError,ValueError):continue
+        if math.isfinite(value) and abs(value)<sys.float_info.max:balances.append(value)
+    return min(balances) if balances else None
+
+
 class LiveWorker(ProfileWorker):
     book = profile.repository()
     environment_label = 'LIVE 实盘'
@@ -35,6 +47,10 @@ class LiveWorker(ProfileWorker):
             raise RuntimeError('Live订单连接身份改变，禁止提交。')
         if contract.currency!='USD':raise ValueError('Live仅支持美元报价的标准Call。')
         super().guard(contract)
+
+    def broker_cash_balances(self):
+        cash=usd_cash(self.ib.accountValues(),self.account)
+        return [] if cash is None else [cash]
 
     def ledger(self):
         if self.config.get('funding_mode') not in profile.FUNDING_MODES:raise ValueError('Live资金口径无效。')
@@ -60,12 +76,10 @@ def probe(port,account,funding_mode='usd_cash'):
         ib.reqAllOpenOrders();ib.reqPositions()
         flat=not any(p.account==account and p.position for p in ib.positions()) and not any(
             t.order.account==account and not t.isDone() for t in ib.openTrades())
-        cash=[float(v.value) for v in ib.accountValues() if v.account==account and v.currency=='USD'
-              and v.tag in ('CashBalance','TotalCashBalance','$LEDGER-CashBalance','$LEDGER-TotalCashBalance')
-              and math.isfinite(float(v.value))]
+        cash=usd_cash(ib.accountValues(),account)
         funds=available_funds_usd(ib,account)[0] if funding_mode=='account_funds' else None
         return dict(connected=True,readonly=True,account=account,port=port,time=datetime.now(timezone.utc).isoformat(),
-                    flat=flat,usd_cash=min(cash) if cash else None,
+                    flat=flat,usd_cash=cash,
                     funding_mode=funding_mode,available_funds_usd=funds,
                     message='Live账户身份已验证；本次只读检查未下单。行情、选约和资金在启动时重新核验。')
     except Exception as exc:return dict(connected=False,readonly=True,message=str(exc))
