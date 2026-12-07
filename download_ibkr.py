@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ib_insync import IB, Stock
+from ib_insync import IB, Stock, Index
 
 NY = ZoneInfo('America/New_York')
 ROOT = Path(__file__).resolve().parent / 'data/external/ibkr'
@@ -31,7 +31,7 @@ def save_json(path, value):
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--port', type=int, default=4002)
-    parser.add_argument('--symbols', nargs='+', choices=['SPY','QQQ','NVDA','TSLA','AAPL','META'], default=['NVDA','TSLA','AAPL','META'])
+    parser.add_argument('--symbols', nargs='+', choices=['SPY','QQQ','NVDA','TSLA','AAPL','META','MU','GOOGL','SPX'], default=['NVDA','TSLA','AAPL','META'])
     parser.add_argument('--end', default=datetime.now(NY).date().isoformat(),
                         help='Exclusive NY date; current day is never downloaded')
     args = parser.parse_args()
@@ -56,7 +56,7 @@ async def main():
         print('CONNECTED readonly; range', start.isoformat(), end.isoformat(), flush=True)
         for symbol in args.symbols:
             primary = 'ARCA' if symbol == 'SPY' else 'NASDAQ'
-            contract = Stock(symbol, 'SMART', 'USD', primaryExchange=primary)
+            contract = Index('SPX', 'CBOE', 'USD') if symbol=='SPX' else Stock(symbol, 'SMART', 'USD', primaryExchange=primary)
             await ib.qualifyContractsAsync(contract)
             if not contract.conId:
                 raise RuntimeError(f'Unable to resolve {symbol}')
@@ -98,7 +98,7 @@ async def main():
                         continue
                     nums = [row[k] for k in ('open', 'high', 'low', 'close', 'volume')]
                     if (not all(math.isfinite(x) for x in nums) or min(nums[:4]) <= 0
-                            or row['volume'] < 0
+                            or (symbol!='SPX' and row['volume'] < 0)
                             or row['low'] > min(row['open'], row['close'])
                             or row['high'] < max(row['open'], row['close'])):
                         raise ValueError(f'Invalid OHLCV: {symbol} {row}')
@@ -131,7 +131,9 @@ async def main():
             sources = [s for s in sources if s['symbol'] != symbol]
             sources.append({'symbol': symbol, 'conId': contract.conId,
                             'source': 'IBKR TWS API via local IB Gateway',
-                            'exchange': 'SMART', 'primaryExchange': contract.primaryExchange,
+                            'exchange': contract.exchange, 'primaryExchange': contract.primaryExchange,
+                            'asset_type': 'index' if symbol=='SPX' else 'stock',
+                            'volume_available': symbol!='SPX',
                             'whatToShow': 'TRADES', 'useRTH': True, 'barSize': '1 min',
                             'requested_start_inclusive': start.isoformat(),
                             'requested_end_exclusive': end.isoformat(),
@@ -145,7 +147,7 @@ async def main():
                             'retrieved_at': datetime.now(timezone.utc).isoformat(),
                             'limitations': ['IBKR TRADES data; not independently reconciled',
                                             'No missing bars filled; early-close days retained',
-                                            'Stock bars, not historical option quotes']})
+                                            'Underlying bars, not historical option quotes; SPX index has no traded volume' if symbol=='SPX' else 'Stock bars, not historical option quotes']})
             save_json(folder / 'sources.json', sources)
             print('SAVED', symbol, len(ordered), 'bars', len(days), 'days', 'gaps', len(gaps), flush=True)
         save_json(folder / 'download_status.json', {'status': 'complete', 'errors': errors})

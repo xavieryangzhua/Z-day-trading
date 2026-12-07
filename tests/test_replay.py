@@ -192,6 +192,25 @@ def test_calendar_missing_session_not_silently_dropped_and_early_close():
         bad = config(); bad['dates'] = ['2025-11-27']; replay.validate(bad)
 
 
+@pytest.mark.parametrize('day,clock,complete',[
+    ('2026-11-02','2026-11-02 15:59:59',False),
+    ('2026-11-02','2026-11-02 16:00:00',True),
+    ('2026-11-03','2026-11-02 16:04:00',False),
+    ('2026-11-27','2026-11-27 12:59:59',False),
+    ('2026-11-27','2026-11-27 13:00:00',True),
+    ('2026-11-26','2026-11-26 17:00:00',False),
+])
+def test_same_day_replay_only_after_cash_close(monkeypatch,day,clock,complete):
+    now=pd.Timestamp(clock,tz=source.NY).to_pydatetime()
+    check=source.completed_session
+    assert check(date.fromisoformat(day),now)==complete
+    monkeypatch.setattr(replay,'completed_session',lambda d:check(d,now))
+    cfg=config();cfg['dates']=[day]
+    if complete:assert replay.validate(cfg)==cfg
+    else:
+        with pytest.raises(ValueError,match='已经结束'):replay.validate(cfg)
+
+
 def test_store_pages_snapshot_export_and_duplicate_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(store, 'HOME', tmp_path)
     assert book.jobs() == [] and not list(tmp_path.iterdir())

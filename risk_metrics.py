@@ -15,6 +15,7 @@ class TradeRisk:
         self.winner_adverse=[]
         self.returns=[]
         self.profits=[]
+        self.trade_drawdowns=[]
 
     def add(self, entry_value, liquidation_values, net_profit):
         values=np.asarray(liquidation_values,dtype=float)
@@ -28,18 +29,26 @@ class TradeRisk:
         peaks=np.maximum.accumulate(np.r_[self.peak,levels])[1:]
         self.drawdown=max(self.drawdown,float(np.max(peaks-levels)))
         self.peak=max(self.peak,float(levels.max()))
+        # Each trade starts from its entry capital; thereafter use its own
+        # running peak liquidation value (including round-trip fees).
+        trade_values=np.r_[entry_value,values]
+        trade_peaks=np.maximum.accumulate(trade_values)
+        trade_drawdown=float(np.max((trade_peaks-trade_values)/trade_peaks))
+        self.trade_drawdowns.append(trade_drawdown)
         adverse=max(0.,-float(pnl.min()))/entry_value
         self.adverse.append(adverse)
         if net_profit>0:self.winner_adverse.append(adverse)
         self.returns.append(net_profit/entry_value)
         self.profits.append(net_profit)
         self.realized+=net_profit
-        return dict(max_adverse_return=adverse)
+        return dict(max_adverse_return=adverse,max_trade_drawdown_return=trade_drawdown)
 
     def summary(self):
         wins=[r for r,p in zip(self.returns,self.profits) if p>0]
         losses=[r for r,p in zip(self.returns,self.profits) if p<0]
         return dict(max_drawdown_dollars=self.drawdown if self.returns else None,
+                    max_trade_drawdown_return=max(self.trade_drawdowns) if self.trade_drawdowns else None,
+                    mean_trade_drawdown_return=float(np.mean(self.trade_drawdowns)) if self.trade_drawdowns else None,
                     max_adverse_return=max(self.adverse) if self.adverse else None,
                     mean_adverse_return=float(np.mean(self.adverse)) if self.adverse else None,
                     winners_max_adverse_return=max(self.winner_adverse) if self.winner_adverse else None,
@@ -48,9 +57,10 @@ class TradeRisk:
 
 
 def display(summary):
-    fields={'最大单笔浮亏':'max_adverse_return','平均单笔浮亏':'mean_adverse_return',
+    fields={'历史最大单笔回撤':'max_trade_drawdown_return','平均单笔最大回撤':'mean_trade_drawdown_return',
+            '最大单笔浮亏':'max_adverse_return','平均单笔浮亏':'mean_adverse_return',
             '盈利单最大浮亏':'winners_max_adverse_return','盈利单平均收益':'mean_win_return',
             '亏损单平均收益':'mean_loss_return'}
     result={label:summary.get(key)*100 if summary.get(key) is not None else None for label,key in fields.items()}
-    result['历史最大回撤 ($)']=summary.get('max_drawdown_dollars')
+    result['累计净损益最大回撤 ($)']=summary.get('max_drawdown_dollars')
     return result

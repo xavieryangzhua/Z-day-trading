@@ -51,8 +51,12 @@ def spx_feed(w):
                 chain=NS(strikes=[100.,101.,102.,103.,104.],tradingClass='SPXW'))
 
 
-def test_spx_selects_nearest_budget_otm_after_tick_rounding_and_releases_unused_quotes(monkeypatch):
+@pytest.mark.parametrize('symbol',['SPX','MU','META','QQQ'])
+def test_spx_selects_nearest_budget_otm_after_tick_rounding_and_releases_unused_quotes(monkeypatch,symbol):
     w=worker(monkeypatch);feed=spx_feed(w);cancelled=[]
+    w.config['execution_settings']['option_price_caps'][symbol]=400.
+    feed['chain'].tradingClass='SPXW' if symbol=='SPX' else symbol
+    feed['ticker']=NS(bid=100.,ask=100.,marketDataType=1,time=datetime.now(timezone.utc))
     prices={101.:4.,102.:3.99,103.:3.95,104.:3.}
     async def details(c):
         c.conId=int(c.strike);c.localSymbol=str(c.strike)
@@ -61,7 +65,7 @@ def test_spx_selects_nearest_budget_otm_after_tick_rounding_and_releases_unused_
     w.ib.reqContractDetailsAsync=details;w.ib.run=loop.run_until_complete
     w.ib.reqMktData=lambda c:NS(bid=prices[c.strike]-.05,ask=prices[c.strike],marketDataType=1,time=datetime.now(timezone.utc))
     w.ib.cancelMktData=lambda c:cancelled.append(c.strike)
-    try:c,t,tick,rules=w.budgeted_spx_contract(feed)
+    try:c,t,tick,rules=w.budgeted_spx_contract(feed,symbol)
     finally:loop.close();asyncio.set_event_loop(asyncio.new_event_loop())
     assert c.strike==103. and c._zday_budget_otm and t.ask==3.95
     assert sorted(cancelled)==[101.,102.,104.] and not w.orders
@@ -119,3 +123,13 @@ def test_running_session_can_save_next_caps_without_changing_frozen_orders(monke
     next(x for x in app.button if x.label=='保存下一会话价格上限').click().run()
     assert not app.exception and profile.defaults()['option_price_caps']['QQQ']==200.
     assert book.session(sid)['config']==original and book.session(sid)['desired']=='run'
+
+
+def test_new_stock_profile_uses_budget_fallback(monkeypatch):
+    w=worker(monkeypatch);w.config['execution_settings'].update(budget_otm_all_symbols=True,option_price_caps={'META':500.,'SPX':400.})
+    now=datetime.now(timezone.utc)
+    ticker=NS(bid=9.,ask=9.8,marketDataType=1,time=now)
+    monkeypatch.setattr(Worker,'contract',lambda *a:(NS(conId=12),ticker,.05,[]))
+    w.release_quote=lambda c:None
+    seen=[];w.budgeted_spx_contract=lambda feed,symbol:seen.append(symbol) or 'chosen'
+    assert w.contract('META',{},now)=='chosen' and seen==['META']

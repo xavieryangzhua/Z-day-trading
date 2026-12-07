@@ -67,7 +67,8 @@ def test_failed_session_has_visible_error_and_reenabled_configuration(monkeypatc
     assert any('只读行情检查快照：通过' in e.value for e in app.info)
     assert check.read_bytes()==before and book.session(sid)['status']=='failed'
     assert not next(b for b in app.button if b.label=='启动 IBKR Paper').disabled
-    assert next(w for w in app.number_input if w.key=='paper_execution_global_quantity_base_return').value==0.
+    assert next(w for w in app.number_input if w.key=='paper_execution_global_quantity_base_return').value==40.
+    assert book.session(sid)['config']['execution_settings']['quantity_policy']['base_return']==0.
     assert profile.defaults()['quantity_policy']['base_return']==40.
 
 

@@ -8,14 +8,14 @@
   "useRTH": true,
   "barSize": "1 min",
   "requested_start_inclusive": "2025-10-23T00:00:00-04:00",
-  "requested_end_exclusive": "2026-10-23T00:00:00-04:00",
+  "requested_end_exclusive": "2026-11-25T00:00:00-05:00",
   "timezone": "UTC; timestamps mark bar open",
   "file": "external/ibkr/2025-10-23_2026-10-23/SPY_1min.csv",
-  "sha256": "baa35e830e8dee8be4685d1ee56652c2c17a33eae3bea8d5bb07f529766ceb24",
-  "rows": 97530,
-  "days": 251,
+  "sha256": "18f01fc5721abd6c09f64e76fd9fe87934559e8c0c1c6c5e11a0b20ff9931d5f",
+  "rows": 106500,
+  "days": 274,
   "first_bar": "2025-10-23T13:30:00+00:00",
-  "last_bar": "2026-10-22T19:59:00+00:00",
+  "last_bar": "2026-11-24T20:59:00+00:00",
   "rows_by_day": {
     "2025-10-23": 390,
     "2025-10-24": 390,
@@ -267,7 +267,30 @@
     "2026-10-19": 390,
     "2026-10-20": 390,
     "2026-10-21": 390,
-    "2026-10-22": 390
+    "2026-10-22": 390,
+    "2026-10-23": 390,
+    "2026-10-26": 390,
+    "2026-10-27": 390,
+    "2026-10-28": 390,
+    "2026-10-29": 390,
+    "2026-10-30": 390,
+    "2026-11-02": 390,
+    "2026-11-03": 390,
+    "2026-11-04": 390,
+    "2026-11-05": 390,
+    "2026-11-06": 390,
+    "2026-11-09": 390,
+    "2026-11-10": 390,
+    "2026-11-11": 390,
+    "2026-11-12": 390,
+    "2026-11-13": 390,
+    "2026-11-16": 390,
+    "2026-11-17": 390,
+    "2026-11-18": 390,
+    "2026-11-19": 390,
+    "2026-11-20": 390,
+    "2026-11-23": 390,
+    "2026-11-24": 390
   },
   "within_session_gaps": [],
   "overlapping_conflicts": 0,
@@ -282,12 +305,224 @@
     "2025-12-24"
   ],
   "session_rows": {
-    "regular": 97530
+    "regular": 106500
   },
   "dataset": "IBKR SMART TRADES",
   "interval": "1 minute",
   "calendar_sources": [
     "https://www.nyse.com/markets/hours-calendars",
     "https://www.nasdaq.com/market-activity/stock-market-holiday-schedule"
-  ]
+  ],
+  "updated_at": "2026-11-25T12:52:10.178388+00:00",
+  "extension_sources": [
+    {
+      "day": "2026-10-23",
+      "file": "SPY_2026-10-23.csv",
+      "sha256": "7915d00db008d49896b5e34313364654155f4babe1eb1418bf1ee6861aa3fc78",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:42.346497+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-10-26",
+      "file": "SPY_2026-10-26.csv",
+      "sha256": "221ce85141868041fc9f7e54edafe25bf17d8dc0eeffba8aa393a51114d69581",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:42.353159+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-10-27",
+      "file": "SPY_2026-10-27.csv",
+      "sha256": "3c24a926b71883c7c3be2ca4e6ac7ee1bc2255c585974b5cfdb1d3838c125228",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:42.357427+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-10-28",
+      "file": "SPY_2026-10-28.csv",
+      "sha256": "30d47fc82fb2dd706f2090a1e8381564ba2b4c63355e0ee3928a4c94f546d8e9",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:40.939940+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-10-29",
+      "file": "SPY_2026-10-29.csv",
+      "sha256": "8c0ebf2781f75767d0b967c5b61bdf2f4c3d20fedba5ad60bc96da71ed1034a7",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:40.943640+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-10-30",
+      "file": "SPY_2026-10-30.csv",
+      "sha256": "6802ce7df91265a9dbd068309381211154ed919e6230a7c4a5fb1b5ff6c536ea",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:40.947697+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-02",
+      "file": "SPY_2026-11-02.csv",
+      "sha256": "1a3ee4af82e01988b31e3748f0fd64c5ed8d142bba76ac4910f53fb6886e588d",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:40.951390+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-03",
+      "file": "SPY_2026-11-03.csv",
+      "sha256": "7ad6ccb44b94af73a2fd2556c509a6286741beece111ab5e2b503aa69f1a7071",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:40.954921+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-04",
+      "file": "SPY_2026-11-04.csv",
+      "sha256": "5cbed1c5139885b22db3bf831e06ec9990bc27f89a42cab2414d37f2a2c4d2ff",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:39.482116+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-05",
+      "file": "SPY_2026-11-05.csv",
+      "sha256": "e24ed4898713ba86defd1cbe9d0c1564ced08ccbe47894a071e99401c03bfcd2",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:39.486196+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-06",
+      "file": "SPY_2026-11-06.csv",
+      "sha256": "f4b7a3c0998533b45be1da1c16a1d33a950d5aa3841ff5e0006298a3d1f1bdfd",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:39.490703+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-09",
+      "file": "SPY_2026-11-09.csv",
+      "sha256": "13e557ed2d6471042599c76324e914630f9bda09d018eacbd976ea5eb49cfb20",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:39.494943+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-10",
+      "file": "SPY_2026-11-10.csv",
+      "sha256": "0d40b998db58d5b2709b8aec945fd76793f5af166441a57a30d488c32251c98e",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:39.499397+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-11",
+      "file": "SPY_2026-11-11.csv",
+      "sha256": "1d83a489ff2d09da50abe958086225838719491aba84b54804fe18595538977e",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:38.073364+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-12",
+      "file": "SPY_2026-11-12.csv",
+      "sha256": "d93eb097e8d1f71a9b9bc10a377521aeeff133b65f147c0e6d38c898cf08ce89",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:38.079436+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-13",
+      "file": "SPY_2026-11-13.csv",
+      "sha256": "07d27950462802ad8a56851f9a01a4322ecf73ed45842ffb5072813c896d315d",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:38.086816+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-16",
+      "file": "SPY_2026-11-16.csv",
+      "sha256": "13d025b519ef108cc970d9009ff313d22733c69bc352a0b1963efff26a63b4a5",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:38.094488+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-17",
+      "file": "SPY_2026-11-17.csv",
+      "sha256": "8b46fe85270d6e534f3c2a4135451a65cfdb4f4ef7127fbb05ef022e4f83d776",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:38.099085+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-18",
+      "file": "SPY_2026-11-18.csv",
+      "sha256": "b747e471d4e747412f7e95cabf7e380b3156be559e2f4d408aeee62d6545e17d",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:36.633156+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-19",
+      "file": "SPY_2026-11-19.csv",
+      "sha256": "a393b8d100401ffe95093e78e0602ecd3ba921c588e48a613440dc923fe5edc7",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:36.636964+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-20",
+      "file": "SPY_2026-11-20.csv",
+      "sha256": "997d053463381eb8e20cb010ce9af871a34d8e4a3a1af24f1a302a1420e50cd7",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:36.640432+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-23",
+      "file": "SPY_2026-11-23.csv",
+      "sha256": "7f827cfc9c0f5df2e56f1e637187f9997dbdc31dd39679a6b52f0d545da51cb2",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:36.643855+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    },
+    {
+      "day": "2026-11-24",
+      "file": "SPY_2026-11-24.csv",
+      "sha256": "220048a74a2c31869bc0a90462c4b7f3e6b97488d611fe3969b8b65dd426ce84",
+      "rows": 390,
+      "conId": 756733,
+      "retrieved_at": "2026-11-25T12:51:36.647443+00:00",
+      "source": "IBKR TRADES / Paper gateway readonly / RTH 1min"
+    }
+  ],
+  "previous_sha256": "baa35e830e8dee8be4685d1ee56652c2c17a33eae3bea8d5bb07f529766ceb24",
+  "previous_data_backup": "/Users/zhuangzhuang/Documents/Day-trade/Z-day-trading/storage/backups/market-data-20261125-125207/SPY_1min.csv"
 }

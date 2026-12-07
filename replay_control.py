@@ -12,9 +12,9 @@ from replay_engine import validate
 
 
 def code_snapshot():
-    names = ('replay_engine.py', 'replay_parameters.py', 'replay_data.py', 'replay_store.py', 'replay_control.py', 'scripts/run_replay.py',
+    names = ('replay_engine.py', 'daily_limits.py','replay_parameters.py', 'replay_data.py', 'replay_store.py', 'replay_control.py', 'scripts/run_replay.py',
              'engine.py', 'equities.py', 'store.py', 'paper_logic.py', 'local_sim.py',
-             'option_pricing.py', 'research_pricing.py', 'risk_metrics.py')
+             'option_pricing.py', 'research_pricing.py', 'risk_metrics.py', 'option_expiry.py', 'return_risk.py')
     return {n: (store.ROOT/n).read_text() for n in names}
 
 

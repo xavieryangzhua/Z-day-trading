@@ -9,11 +9,13 @@ import replay_data
 import replay_store as book
 
 STATUS = {'queued': '等待启动', 'running': '回放中', 'completed': '已完成', 'failed': '失败', 'cancelled': '已取消'}
-REASONS = {'take_profit': '止盈', 'stop_loss': '止损', 'session_end_before_close': '收盘前1分钟清仓',
+REASONS = {'no_model_expiry':'指定范围内没有模型到期交易日', 'take_profit': '止盈', 'stop_loss': '止损', 'session_end_before_close': '收盘前1分钟清仓',
     'same_symbol_position': '同标的已有持仓', 'no_same_minute_reentry': '本分钟已平仓，不重复入场',
+    'daily_limit': '当日已触及盈亏停手线，且不符合例外门槛',
     'outside_entry_window': '非该标的入场时段', 'equity_below_2000': '账户权益低于2,000 美元',
     'insufficient_cash': '现金不足1张', 'quantity_rule_not_met': '买入数量门槛未满足或分配预算不足1张',
-    'fees_cross_equity_floor': '扣费后权益将低于2,000 美元'}
+    'fees_cross_equity_floor': '扣费后权益将低于2,000 美元',
+    'option_price_cap':'模型期权价格不满足单张上限，SPX最近24个模型价外行权价内也无合规价格'}
 
 
 def job_label(record):
@@ -58,13 +60,27 @@ def status_panel(job_id, polling=False):
 
 def render_setup():
     import replay_preferences
+    import shared_parameters
+    shared_revision=shared_parameters.refresh_widgets('replay',('replay_',))
     try:
         defaults = replay_preferences.load()
+        if not defaults.get('paper_rules_version'):
+            defaults=replay_preferences.from_paper(defaults)
     except (ValueError, OSError) as exc:
         st.warning('无法读取已保存的默认参数：'+str(exc))
         defaults = {}
+    defaults=st.session_state.get('replay_paper_import',defaults) if shared_revision is None else defaults
+    if shared_revision is not None:st.caption('交易规则与Paper、Live共享；保存后供三者的新会话使用，日期和模型参数独立。')
+    if shared_revision is None and st.button('从Paper默认参数同步仓位和止盈止损'):
+        try:
+            imported=replay_preferences.from_paper(defaults)
+            for key in list(st.session_state):
+                if key.startswith('replay_'):del st.session_state[key]
+            st.session_state['replay_paper_import']=imported
+            st.rerun()
+        except (ValueError,OSError) as exc:st.error('无法同步Paper参数：'+str(exc))
     st.caption('历史回放 · HV20合成期权模型 · 使用当前组合清单的事后模拟，非样本外检验')
-    st.caption('RSI分批买入未接入本回放；此处每个标的最多一笔持仓。独立RSI分档结果位于数据库。')
+    st.caption('同步Paper执行规则；RSI分批买入未接入本回放，SPX按新的完整分钟信号新增，其他标的仍最多一笔持仓。')
     st.info('每轮独立 3,000 美元，所选日期共享资金；账户权益低于 2,000 美元 停止新增，已有持仓继续管理。')
     st.caption('纽约时间09:30–14:00开QQQ及个股仓位；14:00后仅开SPX。切换不强平已有仓位，收盘前1分钟全部退出。半日市沿用14:00切换点，因此不新开SPX。')
     available = replay_data.available_dates()
@@ -73,7 +89,8 @@ def render_setup():
     modes = list(replay_preferences.DATE_MODES)
     mode = st.selectbox('回放日期', modes, index=modes.index(defaults.get('date_mode',modes[0])))
     week = recent_week()
-    bounds = dict(min_value=date(2025, 10, 23), max_value=datetime.now(replay_data.NY).date()-timedelta(days=1))
+    today=datetime.now(replay_data.NY).date()
+    bounds = dict(min_value=date(2025, 10, 23), max_value=today if replay_data.completed_session(today) else today-timedelta(days=1))
     if mode == '最近完整交易周':
         start, end = week, week+timedelta(days=4)
         dates = replay_data.range_dates(start, end)
@@ -101,6 +118,7 @@ def render_setup():
     label = st.text_input('回放名称（可选）', max_chars=80)
     morning = st.multiselect('前半段标的', list(replay_data.SYMBOLS[:-1]), default=[s for s in defaults.get('symbols',replay_data.SYMBOLS) if s != 'SPX'])
     spx = st.checkbox('14:00后交易SPX', value='SPX' in defaults.get('symbols',replay_data.SYMBOLS))
+    multiple=st.checkbox('SPX允许多笔持仓（每个完整分钟最多新增一笔）',value=defaults.get('allow_spx_multiple_entries',True),key='replay_spx_multiple')
     st.subheader('总体止盈止损')
     unit = st.radio('止盈止损口径', ['期权报价涨跌幅（%）', '整笔净盈亏（美元，含手续费）'], horizontal=True, index=1 if defaults.get('threshold_mode')=='dollars' else 0)
     a, b = st.columns(2)
@@ -121,19 +139,43 @@ def render_setup():
                 value=defaults.get('symbol_quantity_caps',{'MU':1,'META':1}).get(symbol,0), step=1, key=f'replay_cap_{symbol}')
             if cap:
                 caps[symbol] = int(cap)
+    import replay_parameters
+    with st.expander('每张期权的买入价格上限',expanded=True):
+        st.caption('美元/张，不含手续费，严格小于上限；SPX最高400美元，等于400也不能买。其他标的填0表示不另设上限，超上限则检查同到期预算内价外Call。')
+        price_caps={};saved_caps=replay_parameters.option_price_caps(defaults)
+        columns=st.columns(4)
+        for i,symbol in enumerate(replay_data.SYMBOLS):
+            value=columns[i%4].number_input(symbol+' 模型权利金上限（美元/张）',
+                min_value=1. if symbol=='SPX' else 0.,max_value=400. if symbol=='SPX' else 100000.,
+                value=float(saved_caps.get(symbol,0)),step=10.,key='replay_price_cap_'+symbol)
+            if value:price_caps[symbol]=value
+        strike_step=st.number_input('SPX模型行权价间隔（点）',min_value=.5,max_value=100.,
+            value=float(defaults.get('spx_strike_step',5.)),step=.5,key='replay_spx_strike_step')
+        st.caption('SPX按模型间隔取最近平值行权价；超预算时向外检查最多24个价外Call。QQQ与个股价外搜索使用1点模型间隔。间隔是回放假设，不是真实历史挂牌期权链；模型不模拟真实价格跳动、盘口或成交延迟。')
     download = st.checkbox('缺失时从本机IBKR Paper Gateway只读补齐行情（端口4002）', value=defaults.get('allow_download',False))
     from replay_settings_ui import render as render_parameters
     quantity_policy, use_specific, overrides, pending = render_parameters([*morning, *(['SPX'] if spx else [])],defaults)
+    import return_risk_ui
+    return_bands,invalid_bands=return_risk_ui.render(defaults,'replay')
+    pending=pending or invalid_bands
     st.caption('每张往返费 2 美元；美元阈值按整笔全部张数计算。分钟开盘/收盘观测，跳价时按实际模型估值退出，不保证恰好止损在设定金额。')
-    config = dict(label=label, dates=dates, symbols=[*morning, *(['SPX'] if spx else [])],
+    import option_expiry
+    expiry_settings,invalid_expiry=option_expiry.render(defaults,'replay')
+    pending=pending or invalid_expiry
+    st.caption('非0DTE回放假设未来每个交易日均有到期合约，取范围内最近交易日收盘作为模型到期时间；不是历史挂牌期权链；最短0天时模型会假设当日有合约，不能还原真实个股无当日到期而顺延的情况。研究排名仍基于0DTE，不能视为该到期范围的历史验证。')
+    import daily_limits_ui
+    daily=daily_limits_ui.render(defaults,'replay')
+    config = dict(daily_limits=daily,budget_otm_all_symbols=True,option_expiry=expiry_settings,label=label, dates=dates, symbols=[*morning, *(['SPX'] if spx else [])],
         threshold_mode='percent' if unit.startswith('期权') else 'dollars',
         take_profit=tp if tp_on else None, stop_loss=sl if sl_on else None,
         strategy_exit=strategy, allow_download=download,
+        paper_rules_version=1,allow_spx_multiple_entries=multiple,option_price_caps=price_caps,spx_strike_step=strike_step,
         stop_loss_exempt_fixed_minutes=sorted(exempt_minutes), symbol_quantity_caps=caps,
-        quantity_policy=quantity_policy, use_specific_exits=use_specific, execution_overrides=overrides)
+        quantity_policy=quantity_policy, use_specific_exits=use_specific, execution_overrides=overrides,return_risk=return_bands)
     if st.button('保存当前参数为默认值',disabled=pending):
         try:
-            replay_preferences.save(config,mode)
+            replay_preferences.save(config,mode,shared_revision)
+            st.session_state.pop('replay_paper_import',None)
             st.success('已保存默认参数；以后重新打开页面会自动载入。没有启动回放。')
         except (ValueError,OSError) as exc:
             st.error(str(exc))
@@ -158,7 +200,7 @@ def render_setup():
         polling = record['status'] in ('queued','running')
         st.fragment(run_every='2s' if polling else None)(status_panel)(selected_id, polling)
     with st.expander('回放口径与账户限制'):
-        st.write('买入信号只使用已完成K线，下一分钟开盘模拟成交；止盈止损在可观测的分钟开盘和收盘检查，不推测分钟内高低点的先后。每笔使用入场前的HV20并冻结，合成ATM行权价和当日到期。未验证实际挂牌合约、0DTE供应、买卖点差或真实成交。')
+        st.write('买入信号只使用已完成K线，下一分钟开盘模拟成交；止盈止损在可观测的分钟开盘和收盘检查，不推测分钟内高低点的先后。每笔使用入场前的HV20并冻结，SPX按模型间隔平值优先、超预算选价外，QQQ及个股超预算按1点模型间隔查找价外Call。新配置按到期范围保留剩余时间价值；未验证真实挂牌合约、到期日供应、价格步长、点差或成交；不模拟Paper的0.5秒检查、12秒超时和异步预热。')
         st.write('组合筛选、隐藏清单和仓位分档使用当前研究结果，可能包含回放日之后的信息。本回放是事后模拟，不能解释为当时可获得的样本外策略表现。')
         st.write('2,000 美元按现金加持仓模型估值后的账户权益判断；买入还需现金足够且预留费用后权益不低于该线。允许平仓回款继续交易，不借款。该限制是用户指定的模拟政策，并非完整复刻IBKR的保证金、可贷权益、PDT或清算规则。')
 
@@ -177,6 +219,12 @@ def render_results():
         st.write(record['config']['label'])
     st.caption('实际回放日期：'+'、'.join(record['config']['dates']))
     cfg = record['config']
+    if cfg.get('paper_rules_version'):
+        st.caption('Paper规则同步回放 · SPX多笔持仓'+('开启' if cfg.get('allow_spx_multiple_entries') else '关闭')+
+                   f' · SPX模型行权价间隔{cfg.get("spx_strike_step",5.):g}点；不是真实历史期权链。')
+        st.caption('单张模型权利金严格上限：'+'、'.join(f'{s}<${v:g}' for s,v in cfg.get('option_price_caps',{'SPX':400.}).items()))
+    else:
+        st.caption('旧版回放：沿用本轮原配置，未自动添加SPX多笔或价格上限。')
     exempt = cfg.get('stop_loss_exempt_fixed_minutes', []) if cfg.get('strategy_exit', True) else []
     caps = cfg.get('symbol_quantity_caps', {})
     st.caption('止损豁免：'+('固定持有'+ '／'.join(map(str, exempt))+'分钟（止盈仍生效）' if exempt else '无')+
@@ -243,10 +291,12 @@ def render_results():
             st.caption('日志包含匹配组合、优先级与跳过原因；选择单个标的时仅显示该标的事件。账户整体估值和日终日志请选「全部」。')
         if rows:
             if table_name == 'trades':
-                display = [{k: r.get(k) for k in ('trade_id','symbol','entry_time','exit_time','quantity','entry_value','exit_value','fee','net_profit','buy_name','sell_name','exit_reason')} for r in rows]
+                display = [{k: r.get(k) for k in ('trade_id','symbol','quantity','entry_time','exit_time','entry_underlying','strike','selection','option_price_cap','entry_value','exit_value','fee','net_profit','buy_name','sell_name','exit_reason')} for r in rows]
                 table = pd.DataFrame(display).rename(columns={'trade_id':'交易编号','symbol':'标的','entry_time':'买入时间（纽约）',
-                    'exit_time':'卖出时间（纽约）','quantity':'张数','entry_value':'买入模型价值 ($/张)','exit_value':'卖出模型价值 ($/张)',
+                    'exit_time':'卖出时间（纽约）','quantity':'买入张数','entry_value':'买入模型价值 ($/张)','exit_value':'卖出模型价值 ($/张)',
+                    'entry_underlying':'买入时标的价','strike':'模型行权价','selection':'模型选约方式','option_price_cap':'单张严格上限 ($)',
                     'fee':'费用 ($)','net_profit':'净盈亏 ($)','buy_name':'买入想法','sell_name':'卖出方法','exit_reason':'退出原因'})
+                table['模型选约方式']=table['模型选约方式'].replace({'model_atm':'模型平值','model_budget_otm':'模型预算价外'})
                 table['退出原因'] = table['退出原因'].map(lambda x: REASONS.get(x,x))
             else:
                 table = pd.DataFrame([{'时间（纽约）':r['time'],'事件':r['kind'],'标的':r.get('symbol','—'),

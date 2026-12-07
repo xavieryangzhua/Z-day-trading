@@ -50,7 +50,7 @@ def worker(monkeypatch,tmp_path=None):
     w=object.__new__(ProfileWorker)
     w.config=profile.build(settings(),[combo(),combo('NVDA'),combo('SPX')])
     w.sid='session';w.account='DU123';w.date=now.astimezone(profile.NY).date()
-    w.active={};w.completed=[];w.logs=[];w.log=w.logs.append;w.persist=lambda p:None
+    w.active={};w.completed=[];w.feeds={};w.logs=[];w.log=w.logs.append;w.persist=lambda p:None
     orders=[]
     def placed(c,o):
         orders.append(o);t=trade(done=False);t.order=o;o.trade=t;return t
@@ -90,7 +90,7 @@ def test_monitoring_follows_entry_window_without_idle_stock_heartbeats(monkeypat
     w.feeds={s:feed for s in ('QQQ','MU','SPX')}
     entries,monitored=w.monitoring_feeds(now,'run')
     assert list(entries)==list(monitored)==expected
-    w.active={'MU':{}}
+    w.active={'MU':{'symbol':'MU'}}
     entries,monitored=w.monitoring_feeds(now,'run')
     assert list(entries)==expected and 'MU' in monitored
     entries,monitored=w.monitoring_feeds(now,'stop')
@@ -255,10 +255,102 @@ def test_today_paper_ui_loads_defaults_without_dates_or_auto_start(monkeypatch,t
     app=AppTest.from_string("import trading_ui\ntrading_ui.render('Paper 交易')").run()
     assert not app.exception and not calls and not app.date_input
     assert next(w for w in app.number_input if w.key=='paper_execution_global_quantity_base_return').value==40.
+    assert app.number_input(key='paper_today_initial_cash').value==3000.
+    app.number_input(key='paper_today_initial_cash').set_value(5000.25).run()
     next(b for b in app.button if b.label=='保存为Paper默认参数').click().run()
     assert not app.exception and not calls
     assert profile.defaults()['quantity_policy']['base_return']==40.
+    assert profile.defaults()['initial_cash']==5000.25
+    assert 'initial_cash' not in replay_preferences.load()
+    next(b for b in app.button if b.label=='从本地script默认参数重新同步').click().run()
+    assert not app.exception and not calls
+    assert app.number_input(key='paper_today_initial_cash').value==5000.25
     next(b for b in app.button if b.label=='启动 IBKR Paper').click().run()
     assert not app.exception and calls
     assert profile.is_profile(calls[0]) and 'dates' not in calls[0]
     assert calls[0]['trade_date']==datetime.now(profile.NY).date().isoformat()
+    assert calls[0]['initial_cash']==5000.25
+
+
+@pytest.mark.parametrize('value',[1999.99,True,None,'5000',float('nan'),float('inf'),3000.001,1e100,10**1000])
+def test_invalid_principal_cannot_save_or_build(monkeypatch,tmp_path,value):
+    monkeypatch.setattr(store,'HOME',tmp_path)
+    profile.save_defaults(settings())
+    before=(tmp_path/'paper-defaults.json').read_bytes()
+    with pytest.raises(ValueError):profile.save_defaults({**settings(),'initial_cash':value})
+    with pytest.raises(ValueError):profile.build({**settings(),'initial_cash':value},[])
+    assert (tmp_path/'paper-defaults.json').read_bytes()==before
+
+
+def test_configured_principal_drives_ledger_and_frozen_session(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,'HOME',tmp_path)
+    w=worker(monkeypatch)
+    w.config=profile.build({**settings(),'initial_cash':5000.25},[combo()])
+    book.validate(w.config)
+    sid=book.new_session(w.config)
+    assert w.ledger()['available_cash']==5000.25
+    profile.save_defaults({**settings(),'initial_cash':7000.})
+    assert book.session(sid)['config']['initial_cash']==5000.25
+    with pytest.raises(ValueError):book.validate({**w.config,'initial_cash':7000.})
+    book.validate(profile.build({**settings(),'initial_cash':2000.},[combo()]))
+
+
+def test_restart_settlement_preserves_cash_and_rejects_unfinished(monkeypatch,tmp_path):
+    import json
+    from paper_profile_worker import settled_session_profit
+    monkeypatch.setattr(store,'HOME',tmp_path);book.initialize()
+    payload=dict(net_profit=96.,orders=[dict(role='entry',fills=[dict(shares=1,price=4.,commission=2.)]),dict(role='tp',fills=[dict(shares=1,price=5.,commission=2.)])])
+    with book.connect() as db:
+        db.execute('INSERT INTO trades VALUES(?,?,?,?,?,?,?)',('t','s','QQQ','now','c','closed',json.dumps(payload)))
+    assert settled_session_profit('s')==dict(profit=96.,fees_estimated=False)
+    w=worker(monkeypatch);w.settled_before_restart=96.
+    assert w.ledger()['cash']==3096.
+    with book.connect() as db:db.execute("UPDATE trades SET state='open'")
+    with pytest.raises(ValueError):settled_session_profit('s')
+    payload['orders'][1]['fills'][0]['commission']=None
+    with book.connect() as db:db.execute("UPDATE trades SET state='closed',payload=?",(json.dumps(payload),))
+    assert settled_session_profit('s')==dict(profit=97.,fees_estimated=True)
+
+
+def test_entry_cancel_sent_once_while_waiting_for_broker(monkeypatch):
+    w=worker(monkeypatch);p=position(1,done=False)
+    p['entry'].fills=[];p['created']=datetime.now(timezone.utc)-timedelta(seconds=20)
+    calls=[];w.ib.cancelOrder=lambda order:calls.append(order)
+    now=datetime.now(timezone.utc)
+    for _ in range(5):assert w.manage(p,{},now,'run') is False
+    assert len(calls)==1 and p['entry_cancel_requested']
+    p['entry'].orderStatus.status='PendingCancel'
+    assert w.manage(p,{},now,'run') is False and len(calls)==1
+
+
+@pytest.mark.parametrize('final_ask,expected_quantity',[(2.,14),(1.,29),(4.,None)])
+def test_entry_refreshes_final_limit_and_allocation_without_exceeding_cap(monkeypatch,tmp_path,final_ask,expected_quantity):
+    w=worker(monkeypatch,tmp_path);now=datetime.now(timezone.utc)
+    w.config['execution_settings']['quantity_policy']={'mode':'all_in'}
+    w.config['execution_settings']['option_price_caps']={'QQQ':400.}
+    ticker=NS(bid=1.,ask=1.,marketDataType=1,time=now)
+    w.contract=lambda *a:(NS(conId=1,symbol='QQQ',localSymbol='QQQ CALL'),ticker,.01,[])
+    w.ib.reqAllOpenOrders=lambda:setattr(ticker,'ask',final_ask)
+    monkeypatch.setattr('paper_profile_worker.underlying_spot',lambda *a:100.)
+    w.enter('QQQ',combo(),pd.Timestamp(now).floor('min'),
+            {'opening':now-timedelta(hours=1),'closing':now+timedelta(hours=1)},manual=True)
+    if expected_quantity is None:
+        assert not w.orders
+    else:
+        assert w.orders[0].lmtPrice==final_ask
+        assert w.orders[0].totalQuantity==expected_quantity
+        assert w.active['QQQ']['entry_limit']==final_ask
+
+
+def test_pending_diagnostics_throttled_but_status_changes_logged(monkeypatch):
+    w=worker(monkeypatch);p=position(1,done=False);p['entry'].fills=[]
+    now=datetime.now(timezone.utc)
+    for _ in range(5):w.manage(p,{},now,'run')
+    assert len(p['entry_observations'])==1
+    p['entry'].orderStatus.status='PreSubmitted'
+    p['entry'].orderStatus.whyHeld='test hold'
+    w.manage(p,{},now,'run')
+    assert p['entry_observations'][-1]['why_held']=='test hold'
+    assert len(p['entry_observations'])==2
+    w.manage(p,{},now+timedelta(seconds=5),'run')
+    assert len(p['entry_observations'])==3

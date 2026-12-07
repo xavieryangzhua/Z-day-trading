@@ -1,5 +1,6 @@
 """Pure, per-entry execution settings shared by local replay and synced Paper."""
 import math
+from decimal import Decimal
 
 DEFAULT_QUANTITY = dict(mode='tiered', all_in_return=80., all_in_win=80., all_in_operator='any',
     tier_return=50., tier_win=60., tier_operator='any', tier_quantity=3, base_quantity=1,
@@ -10,6 +11,22 @@ SCOPES = ('symbols', 'buys', 'combinations')
 
 def positive(value):
     return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
+def option_price_caps(settings):
+    from replay_data import SYMBOLS
+    caps=settings.get('option_price_caps',{})
+    if not isinstance(caps,dict) or not set(caps)<=set(SYMBOLS):raise ValueError('期权价格上限标的无效。')
+    if any(not positive(v) for v in caps.values()):raise ValueError('期权价格上限须为正数；不限请移除该标的设置。')
+    result={'SPX':400.,**caps}
+    if result['SPX']>400:raise ValueError('SPX每张权利金必须严格小于400美元，上限不可超过400。')
+    return result
+
+
+def premium_allowed(settings,symbol,unit_price):
+    if not positive(unit_price):return False
+    cap=option_price_caps(settings).get(symbol)
+    return cap is None or Decimal(str(unit_price))*100<Decimal(str(cap))
 
 
 def validate_quantity(policy):
@@ -51,6 +68,13 @@ def validate_quantity(policy):
 
 
 def validate(config):
+    import daily_limits
+    daily_limits.validate(config.get('daily_limits'))
+    import option_expiry
+    option_expiry.policy(config)
+    if type(config.get('budget_otm_all_symbols',False)) is not bool:raise ValueError('预算内价外选约开关无效。')
+    import return_risk
+    return_risk.validate(config.get('return_risk'))
     if 'quantity_policy' in config:
         validate_quantity(config['quantity_policy'])
     if type(config.get('use_specific_exits', True)) is not bool:
@@ -87,6 +111,13 @@ def resolve(config, combo):
         stop_loss_exempt_fixed_minutes=list(config.get('stop_loss_exempt_fixed_minutes', [])),
         sources={key:'global' for key in ('quantity_policy','take_profit','stop_loss')})
     overrides = config.get('execution_overrides', {})
+    import return_risk
+    band=return_risk.resolve(config.get('return_risk'),combo.get('mean_return'))
+    if band:
+        for key in ('take_profit','stop_loss'):
+            if band[key] is not None:
+                result[key]=band[key];result[key+'_mode']='percent'
+                result['sources'][key]=f"return_band:({band['lower']:g},{band['upper']:g}]"
     for scope, target in (('symbols',combo['symbol']), ('buys',combo['buy']['id']), ('combinations',combo['id'])):
         values = overrides.get(scope, {}).get(target, {})
         if 'quantity_policy' in values:

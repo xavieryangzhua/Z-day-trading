@@ -51,7 +51,13 @@ def run(job_id):
             combos = replay_data.candidates(config['symbols'])
             snapshot = {**job['snapshot'], 'code': code, **replay_data.compact_combos(combos),
                 'mode': 'hindsight_current_combinations', 'out_of_sample': False,
-                'pricing': 'synthetic_ATM_0DTE_HV20_BSM; no historical option quotes, spread or slippage',
+                'pricing': ('synthetic_range_HV20_BSM; assumed expiry each cash session, nearest within configured calendar days; no historical listed expirations; SPX model strike grid' if 'option_expiry' in config else ('synthetic_0DTE_HV20_BSM; SPX model strike grid, ATM first then up to 24 budget OTM calls; no verified historical chain, ticks, quotes, spread or latency'
+                            if config.get('paper_rules_version') else 'synthetic_ATM_0DTE_HV20_BSM; no historical option quotes, spread or slippage')),
+                'paper_rules_version': config.get('paper_rules_version'),
+                'allow_spx_multiple_entries': config.get('allow_spx_multiple_entries',False),
+                'option_price_caps': config.get('option_price_caps'),
+                'spx_strike_step': config.get('spx_strike_step'),
+                'option_expiry':config.get('option_expiry'),
                 'margin_rule': 'user simulation policy: equity below USD2000 blocks new entries; not complete IBKR margin/PDT rules',
                 'fee_per_contract_round_trip': 2, 'initial_cash': 3000,
                 'execution_overrides': {

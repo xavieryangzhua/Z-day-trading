@@ -73,7 +73,7 @@ def select_local_account(key):
 
 def render_results():
     from zoneinfo import ZoneInfo
-    source = st.radio('结果来源', ['IBKR Paper', '历史回放'], horizontal=True)
+    source = st.radio('结果来源', ['IBKR Paper', '历史回放', 'Live 实盘'], horizontal=True)
     if source == '历史回放':
         import replay_ui
         replay_ui.render_results()
@@ -81,8 +81,10 @@ def render_results():
     day = st.date_input('交易日（纽约时间）', value=datetime.now(ZoneInfo('America/New_York')).date())
     st.button('刷新结果')
     st.caption('各账户独立展示；历史研究回测位于「数据库」。此页按需读取，不自动刷新。')
+    if source == 'Live 实盘':
+        st.info('Live 实盘历史 · 仅显示本程序独立实盘账本中的记录，不混入Paper或历史回放；查看不会连接券商或启动交易。')
     import paper_store
-    render_profit_history(paper_store, day)
+    render_profit_history(paper_store, day, source='live' if source == 'Live 实盘' else 'paper')
 
 
 def render_local():
@@ -158,7 +160,8 @@ def render(page):
             st.info('暂无行情数据库。')
         st.caption('1分钟正常交易时段数据；历史研究结果在「结果」「排名」和「个股排名」。')
     elif page == 'Live 交易':
-        st.info('Live 交易尚未启用。')
+        from live_ui import render as render_live
+        render_live()
     elif page == '模拟交易结果':
         render_results()
     elif page == '本地 script 交易':
@@ -183,6 +186,8 @@ def render_paper():
     if st.session_state.get('paper_notice'):
         st.warning(st.session_state.pop('paper_notice'))
     session = ui_data.paper_session()
+    import paper_recovery_ui
+    st.fragment(run_every='2s')(paper_recovery_ui.render)()
     paper_market_status()
     cfg = session['config'] if session else {}
     running = bool(session and session['status'] not in ('stopped', 'failed'))
@@ -268,8 +273,9 @@ def paper_market_status():
     st.caption('下方会话日志保留当时状态；重新登录不会自动恢复已失败的会话。启动时会重新核验行情、合约与资金。')
 
 
-def paper_position_controls(session,trade,healthy,synced):
-    import paper_store as book
+def paper_position_controls(session,trade,healthy,synced,repository=None):
+    import paper_store
+    book=repository or paper_store
     p=trade['payload'];tid=trade['id'];symbol=trade['symbol'];c=session['config']
     web_controls=c.get('web_controls',1)>=2
     editable=synced and c.get('web_controls',0)>=4
@@ -337,7 +343,7 @@ def paper_account_summary(session,totals):
     if totals['invalid_positions']:st.error('成交记录中的卖出张数超过买入，暂停显示总净值，请核对订单。')
 
 
-def paper_recent_fills(session,totals):
+def paper_recent_fills(session,totals,ledger_path=None):
     with st.expander(f"已成交记录 · 本会话共{totals['fill_count']}条",expanded=True):
         if not totals['fill_count']:
             st.caption('尚无实际成交；未成交挂单不列入此表。')
@@ -345,7 +351,7 @@ def paper_recent_fills(session,totals):
         pages=max(1,(totals['fill_count']+49)//50);key='paper_fill_page_'+session['id']
         if key in st.session_state and st.session_state[key]>pages:st.session_state[key]=pages
         page=st.number_input('成交记录页码',1,pages,1,key=key)
-        fills=ui_data.paper_fill_page(session,page)
+        fills=ui_data.paper_fill_page(session,page,ledger_path=ledger_path)
         def direction(f):
             if f.get('reconciliation_purpose')=='manual_short_cover':return '买入（回补空头）'
             if f.get('order_type')=='成交已核验；最终委托条件未核验':return '卖出（核账补记）'
@@ -355,7 +361,7 @@ def paper_recent_fills(session,totals):
                '张数':f['quantity'],'成交价 / 单位 ($)':f['price'],'成交金额 ($)':f['amount'],
                '手续费 ($)':f['fee'],'费用状态':'估算' if f['fee_estimated'] else '已确认',
                '卖出原因':f['reason'] if f['role']!='entry' else '—'} for f in fills]
-        st.caption('仅实际成交回报，包含部分成交；最新在前，每页最多50条。完整交易历史也可在「模拟交易结果」查看。')
+        st.caption('仅实际成交回报，包含部分成交；最新在前，每页最多50条。'+('Live历史记录在本页选择会话查看。' if ledger_path else '完整交易历史也可在「模拟交易结果」查看。'))
         st.dataframe(pd.DataFrame(rows),hide_index=True,width='stretch',height=min(320,36+35*len(rows)),
             column_config={'张数':st.column_config.NumberColumn(format='%d'),
                            '成交价 / 单位 ($)':st.column_config.NumberColumn(format='$%.4f'),
@@ -388,6 +394,9 @@ def paper_status(refreshing=False,account_view=True,show_log=True):
                 st.dataframe(pd.DataFrame([{'标的':p['symbol'],'期权合约':p['contract'],'券商张数':p['quantity']} for p in positions]),hide_index=True,width='stretch')
     else:st.write(f"{'🟢' if healthy else '⚪'} {STATUS_LABELS.get(status, status)} · {session['message']}")
     c=session['config']
+    if c.get('recovery_incomplete'):
+        st.warning('本次故障会话的原始参数无法恢复，未使用默认值替代；历史日志保留。本会话不可续跑，请另建新会话。')
+        return
     if account_view:paper_other_reviews(session)
     totals=ui_data.paper_account_totals(session) if account_view else None
     if account_view:paper_account_summary(session,totals)
@@ -401,8 +410,11 @@ def paper_status(refreshing=False,account_view=True,show_log=True):
     st.caption(f"{'自动信号＋手动操作' if c.get('auto_trade',True) else '仅手动买入'} · {', '.join(c['symbols'])} · {selection} · 心跳 {age:.0f}秒前")
     if not synced:st.caption('止盈 '+(str(round(c['take_profit']*100,2))+'%' if c.get('take_profit') is not None else '关闭'))
     if synced:
+        import daily_limits
+        st.caption(daily_limits.description(daily_limits.policy(c['execution_settings'])))
         from replay_settings_ui import quantity_label
-        st.caption('本地script同步方案 · 独立$3,000策略额度 · '+quantity_label(c['execution_settings']['quantity_policy']))
+        capital_label=f"连续资金 · 本会话起始${c['initial_cash']:,.2f}" if c.get('capital_series') else f"独立${c['initial_cash']:,.2f}策略额度"
+        st.caption('本地script同步方案 · '+capital_label+' · '+quantity_label(c['execution_settings']['quantity_policy']))
         st.caption('止盈止损及其单位按每笔冻结设置执行；固定持有豁免、专属覆盖与本地script一致。')
     else:st.caption('止损模式：'+('按组合历史报价最大单笔浮亏' if c.get('stop_loss_mode')=='historical' else '固定 '+(f"{c['stop_loss']*100:g}%" if c.get('stop_loss') is not None else '关闭')))
     if status in ('starting','running','stopping'):
@@ -415,6 +427,7 @@ def paper_status(refreshing=False,account_view=True,show_log=True):
         p=t['payload'];symbol=t['symbol']
         with st.container(border=True):
             st.write(f"**{symbol} · {p.get('contract','等待选约')} · {STATUS_LABELS.get(t['state'], t['state'])}**")
+            st.caption('交易编号：'+t['id'])
             st.caption(p['combo']['buy']['name']+' → '+p['combo']['sell']['name'])
             recorded_remaining=sum((1 if o['role']=='entry' else -1)*f['shares'] for o in p.get('orders',[]) for f in o.get('fills',[]))
             if recorded_remaining<0:
@@ -473,11 +486,12 @@ def paper_run_log(refreshing=False):
     if session:paper_log_events(ui_data.paper_events(session['id']),refreshing)
 
 
-def render_profit_history(book, selected):
+def render_profit_history(book, selected, source='paper'):
     from zoneinfo import ZoneInfo
-    rows = ui_data.paper_history(selected)
+    if source not in ('paper','live'):raise ValueError('未知交易记录来源。')
+    rows = ui_data.live_history(selected) if source == 'live' else ui_data.paper_history(selected)
     if not rows:
-        st.info('该交易日暂无 Paper 记录。')
+        st.info('该交易日暂无 '+('Live 实盘' if source == 'live' else 'Paper')+' 记录。')
         return
     summary = book.profit_summary(rows)
     a,b,c=st.columns(3)
@@ -487,8 +501,8 @@ def render_profit_history(book, selected):
     rate=f"{summary['win_rate']:.1%}" if summary['win_rate'] is not None else '—'
     st.caption(f"已平仓 {summary['closed']} 笔 · 胜率 {rate} · 手续费 ${summary['fees']:.2f} · 持平 {summary['flat']} 笔 · 撤单 {summary['cancelled']} 笔。净盈亏已扣手续费，不包含未平仓浮盈亏。")
     if summary['pending']:st.warning(f"{summary['pending']}笔等待手续费确认，暂不计入净盈亏与胜率。")
-    page_number = st.number_input('明细页码', 1, max(1, (len(rows)+99)//100), 1, key=f'paper_history_page_{selected}')
-    st.caption(f'共 {len(rows)} 条 · 每页最多100条 · 上方统计包含所选交易日全部记录')
+    page_number = st.number_input('明细页码', 1, max(1, (len(rows)+99)//100), 1, key=f'{source}_history_page_{selected}')
+    st.caption(f'共 {len(rows)} 条 · 每页最多100条 · 上方统计包含所选交易日全部记录。买入张数按已记录的实际成交回报累计；部分成交只计已成交张数，未成交撤单为0。')
     display=[]
     for t in rows[(page_number-1)*100:page_number*100]:
         p=t['payload'];orders=p.get('orders',[])
@@ -497,13 +511,16 @@ def render_profit_history(book, selected):
             return round(sum(f['price']*f['shares']*100 for f in fills),2) if fills else None
         combo=p.get('combo',{})
         display.append({'信号时间（纽约）':datetime.fromisoformat(t['signal_time']).astimezone(ZoneInfo('America/New_York')).strftime('%H:%M:%S'),
-            '标的':t['symbol'],'状态':{'closed':'已平仓','cancelled':'已撤单','open':'持仓中'}.get(t['state'],t['state']),
+            '标的':t['symbol'],'期权合约':p.get('contract','—'),
+            '买入张数':sum(f['shares'] for o in orders if o['role']=='entry' for f in o.get('fills',[])),
+            '状态':{'closed':'已平仓','cancelled':'已撤单','open':'持仓中'}.get(t['state'],t['state']),
             '买入金额 ($)':amount(('entry',)),'卖出金额 ($)':amount(('tp','exit')),
             '手续费 ($)':round(p['commission'],2) if p.get('commission') is not None else None,
             '净盈亏 ($)':round(p['net_profit'],2) if p.get('net_profit') is not None else None,
             '买入想法':combo.get('buy',{}).get('name',''),'卖出原因':p.get('reason','')})
-    st.dataframe(pd.DataFrame(display),hide_index=True,width='stretch')
-    if st.checkbox('查看单笔订单回报', key='paper_order_detail'):
+    st.dataframe(pd.DataFrame(display),hide_index=True,width='stretch',
+        column_config={'买入张数':st.column_config.NumberColumn(format='%d')})
+    if st.checkbox('查看单笔订单回报', key=source+'_order_detail'):
         lookup = {t['id']: t for t in rows}
         selected_id = st.selectbox('订单记录', list(lookup), format_func=lambda key: lookup[key]['signal_time'] + ' · ' + lookup[key]['symbol'])
         st.json(lookup[selected_id]['payload'].get('orders', []))

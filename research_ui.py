@@ -8,7 +8,13 @@ from risk_metrics import display as risk_display
 
 profit_counts = ui_data.profit_counts
 RISK_COLUMN_CONFIG = {k: st.column_config.NumberColumn(format="%.2f%%") for k in
-    ("最大单笔浮亏", "平均单笔浮亏", "盈利单最大浮亏", "盈利单平均收益", "亏损单平均收益")}
+    ("历史最大单笔回撤", "平均单笔最大回撤", "最大单笔浮亏", "平均单笔浮亏", "盈利单最大浮亏", "盈利单平均收益", "亏损单平均收益")}
+RISK_COLUMN_CONFIG.update({
+    '历史最大单笔回撤': st.column_config.NumberColumn('最大回撤 (%)', width=110, format='%.2f%%',
+        help='历史最大单笔回撤：每笔持仓从净值高点回落的最大比例，再取所有交易的最大值。'),
+    '平均单笔最大回撤': st.column_config.NumberColumn('平均回撤 (%)', width=110, format='%.2f%%',
+        help='各笔最大回撤的算术平均，包含盈利、亏损及持平交易。'),
+})
 DETAIL_COLUMNS = {"平均单笔浮亏", "盈利单最大浮亏", "盈利单平均收益", "亏损单平均收益", "盈利笔数"}
 
 
@@ -16,6 +22,13 @@ def result_table(table, **kwargs):
     if not st.session_state.get('research_more_columns', False):
         table = table.drop(columns=[c for c in DETAIL_COLUMNS if c in table.columns])
     config = kwargs.setdefault('column_config', {})
+    for column, width in {'排名':45,'股票':65,'买入想法':200,'卖出方法':120,
+                          '平均净收益率':100,'胜率':65,'笔数':55,'交易次数':65}.items():
+        if column in table.columns:
+            if column in config:
+                config[column]={**config[column],'width':width}
+            else:
+                config[column]=st.column_config.Column(width=width)
     for column in table.columns:
         if '($)' in column:
             config[column] = st.column_config.NumberColumn(format='%.2f')
@@ -33,6 +46,7 @@ def render(page):
     if page in ('结果', '排名', '个股排名'):
         st.caption('历史研究 · 合成期权模型 · 非真实期权成交收益')
         st.checkbox('显示全部风险列', key='research_more_columns')
+        st.caption('最大回撤、平均回撤均为单笔持仓高点回撤百分比；悬停列标题可查看口径。')
     progress_file=store.HOME/'rebuild_20261030.json'
     if progress_file.exists():
         import json
@@ -219,7 +233,7 @@ def render(page):
 
     if page in ('结果','排名','个股排名'):
         with st.expander('收益与风险指标说明'):
-            st.caption('风险统计包含全部盈利、亏损与持平交易，使用持仓每分钟收盘的合成期权估值，含往返手续费。单笔浮亏与平均收益列均为百分比，单笔浮亏从该笔入场成本计算；历史最大回撤($)为每次1张的累计净损益曲线从高点的最大下降，不等于$3,000账户回撤；分钟内更深波动未观测；含手续费时，小额权利金交易的净浮亏可能超过100%。')
+            st.caption('风险统计包含全部盈利、亏损与持平交易，使用持仓每分钟收盘的合成期权估值，含往返手续费。单笔回撤=(此前持仓净值高点−当前净清算价值)/此前高点，初始高点为买入权利金；历史最大单笔回撤取所有交易的最大值，平均单笔最大回撤为各笔最大回撤的算术平均。单笔浮亏则相对入场成本计算，两者不同。累计净损益最大回撤($)仍是每次1张的累计净损益曲线高点下降额，不是账户回撤百分比。分钟内更深波动未观测；计入手续费后，小额权利金的回撤或浮亏可能超过100%。')
     if page in ('排名','个股排名') and st.checkbox('查看 RSI 分批账户研究', key='show_layered_'+page):
         import layered_research
         ladder=ui_data.layered_rows()

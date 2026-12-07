@@ -31,6 +31,14 @@ def session_dates(start, end):
             if (start+timedelta(days=n)).weekday() < 5 and (start+timedelta(days=n)).isoformat() not in HOLIDAYS]
 
 
+def completed_session(day, now=None):
+    now=(now or datetime.now(NY)).astimezone(NY)
+    if not session_dates(day,day) or day>now.date():return False
+    if day<now.date():return True
+    close=now.replace(hour=13 if day.isoformat() in EARLY_CLOSES else 16,minute=0,second=0,microsecond=0)
+    return now>=close
+
+
 def supplement_dir():
     return store.ROOT / 'data/replay'
 
@@ -177,11 +185,11 @@ def download_missing(symbols, dates, progress=lambda message: None):
     from paper_logic import paper_account
     base, extra = manifests()
     latest = date.fromisoformat(max(dates))
-    if latest >= datetime.now(NY).date():
+    if not all(completed_session(date.fromisoformat(d)) for d in dates):
         raise ValueError('只能补齐已经结束的纽约交易日。')
     folder = supplement_dir(); folder.mkdir(parents=True, exist_ok=True)
     ib = IB()
-    ib.RequestTimeout = 20
+    ib.RequestTimeout = 55  # Outlive the historical request's own 45-second timeout.
     try:
         ib.connect('127.0.0.1', 4002, clientId=319, readonly=True, timeout=8)
         paper_account(ib.managedAccounts())
@@ -190,7 +198,7 @@ def download_missing(symbols, dates, progress=lambda message: None):
             # Include every intervening session needed for prior-day HV and indicators.
             earliest = date.fromisoformat(min(dates)) - timedelta(days=60)
             end = datetime.combine(latest+timedelta(days=1), datetime.min.time(), NY)
-            contract = Index('SPX', 'CBOE', 'USD') if symbol == 'SPX' else Stock(symbol, 'SMART', 'USD', primaryExchange='NASDAQ')
+            contract = Index('SPX', 'CBOE', 'USD') if symbol == 'SPX' else Stock(symbol, 'SMART', 'USD', primaryExchange='ARCA' if symbol=='SPY' else 'NASDAQ')
             ib.qualifyContracts(contract)
             cursor = end
             while cursor.date() > earliest:
@@ -198,7 +206,7 @@ def download_missing(symbols, dates, progress=lambda message: None):
                 needed = set(session_dates(start, cursor.date()-timedelta(days=1))) - known
                 if needed:
                     progress(f'只读下载 {symbol} · 截至 {cursor.date()}')
-                    raw = ib.reqHistoricalData(contract, endDateTime=cursor, durationStr='1 W', barSizeSetting='1 min', whatToShow='TRADES', useRTH=True, formatDate=2, timeout=45)
+                    raw = ib.reqHistoricalData(contract, endDateTime=min(cursor,datetime.now(NY)), durationStr='1 W', barSizeSetting='1 min', whatToShow='TRADES', useRTH=True, formatDate=2, timeout=45)
                     if not raw:
                         raise ValueError(f'{symbol}: IBKR没有返回分钟数据，请检查Gateway与行情权限。')
                     frame = util.df(raw).rename(columns={'date': 'timestamp'})

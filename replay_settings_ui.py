@@ -112,7 +112,7 @@ def render(symbols, defaults=None, namespace="replay"):
     overrides = st.session_state.setdefault(root+'_execution_overrides',
         {s:copy.deepcopy(defaults.get('execution_overrides',{}).get(s,{})) for s in parameters.SCOPES})
     with st.expander('标的、想法与具体组合的专属参数', expanded=False):
-        st.caption('逐项优先级：具体买卖组合 → 买入想法 → 标的 → 总体。留在「继承」即使用下一层，关闭表示明确不使用该保护。关闭上方专属止盈止损开关后，仓位覆盖仍生效。')
+        st.caption('止盈止损逐项优先级：具体买卖组合 → 买入想法 → 标的 → 已启用的收益率分档 → 总体。仓位不使用收益率风控分档。留在「继承」即使用下一层，关闭表示明确不使用该保护。关闭上方专属止盈止损开关后，仓位覆盖仍生效。')
         st.caption('此处只配置执行参数；买卖组合仍须通过现有研究筛选才会入场。买入想法设置应用于所有标的；具体组合精确到标的＋买入想法＋卖出方法。')
         items = ui_data.ideas()
         buys = {i['id']:i['name'] for i in items if i['kind']=='buy' and (i.get('implementation') or {}).get('type')!='rsi11_ladder'}

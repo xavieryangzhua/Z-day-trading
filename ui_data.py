@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 import store
+from paper_paths import database_path
 
 NY = ZoneInfo('America/New_York')
 
@@ -164,8 +165,17 @@ def decode_trade(row):
     return {**dict(row), 'payload': json.loads(row['payload'])}
 
 
+def paper_recovery_status():
+    path=database_path()
+    if not path.exists():return None
+    with readonly(path) as db:
+        if not has_table(db,'sessions'):return None
+        row=db.execute("SELECT id,status,heartbeat,json_extract(config,'$.execution_profile') AS profile FROM sessions ORDER BY created DESC LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
 def paper_session():
-    path = store.HOME / 'paper.sqlite3'
+    path = database_path()
     if not path.exists():
         return None
     with readonly(path) as db:
@@ -201,7 +211,7 @@ def paper_dashboard():
     session = paper_session()
     if not session:
         return None, [], [], []
-    with readonly(store.HOME / 'paper.sqlite3') as db:
+    with readonly(database_path()) as db:
         # All unresolved positions; completed order history belongs on the results page.
         trades = [decode_trade(r) for r in db.execute("SELECT * FROM trades WHERE session_id=? AND state NOT IN ('closed','cancelled','rejected') ORDER BY signal_time DESC", (session['id'],))]
         events = [dict(r) for r in db.execute('SELECT time,message FROM events WHERE session_id=? ORDER BY id DESC LIMIT 30', (session['id'],))]
@@ -210,12 +220,12 @@ def paper_dashboard():
 
 
 def paper_events(session_id):
-    with readonly(store.HOME/'paper.sqlite3') as db:
+    with readonly(database_path()) as db:
         return [dict(r) for r in db.execute('SELECT time,message FROM events WHERE session_id=? ORDER BY id DESC LIMIT 30',(session_id,))]
 
 
 def paper_other_reviews(session_id):
-    with readonly(store.HOME/'paper.sqlite3') as db:
+    with readonly(database_path()) as db:
         return [dict(r) for r in db.execute("""
           SELECT id,symbol,state,json_extract(payload,'$.contract') AS contract,
                  json_extract(payload,'$.remaining_quantity') AS remaining,
@@ -252,7 +262,7 @@ WITH fill_values AS (
 """
 
 
-def paper_account_totals(session, now=None):
+def paper_account_totals(session, now=None, ledger_path=None):
     """Aggregate this strategy's actual fills; never fetch trade documents into the page."""
     now=now or datetime.now(timezone.utc)
     c=session['config'];initial=c.get('initial_cash');fee=c.get('fee_estimate_per_side',1.)
@@ -284,7 +294,7 @@ def paper_account_totals(session, now=None):
         coalesce(sum(fill_count),0) AS fill_count
  FROM marks
  """
-    with readonly(store.HOME/'paper.sqlite3') as db:
+    with readonly(ledger_path or database_path()) as db:
         totals=dict(db.execute(sql,dict(sid=session['id'],fee=fee,now=now.isoformat())).fetchone())
     totals['initial_cash']=initial
     totals['cash']=initial+totals['cash_change'] if initial is not None else None
@@ -294,13 +304,13 @@ def paper_account_totals(session, now=None):
     return totals
 
 
-def paper_fill_page(session, page=1, limit=50):
+def paper_fill_page(session, page=1, limit=50, ledger_path=None):
     if type(page) is not int or page<1 or type(limit) is not int or not 1<=limit<=100:raise ValueError('无效成交页码或页大小')
     sql=_PAPER_FILLS+"""
  SELECT trade_id,symbol,contract,reason,role,order_type,reconciliation_purpose,exec_id,time,quantity,price,amount,fee,fee_estimated
  FROM fills ORDER BY julianday(time) DESC,exec_id DESC,trade_id DESC,role DESC LIMIT :limit OFFSET :offset
  """
-    with readonly(store.HOME/'paper.sqlite3') as db:
+    with readonly(ledger_path or database_path()) as db:
         return [dict(r) for r in db.execute(sql,dict(sid=session['id'],fee=session['config'].get('fee_estimate_per_side',1.),limit=limit,offset=(page-1)*limit))]
 
 
@@ -311,7 +321,16 @@ def day_bounds(day):
 
 
 def paper_history(day):
-    path = store.HOME / 'paper.sqlite3'
+    return broker_history(day, database_path())
+
+
+def live_history(day):
+    from live_profile import database_path as live_path
+    return broker_history(day, live_path())
+
+
+def broker_history(day, path):
+    """Read one environment's ledger only; never initialize a missing database."""
     if not path.exists():
         return []
     start, end = day_bounds(day)
@@ -356,3 +375,29 @@ def local_history(path, day, limit=100, offset=0):
             FROM events WHERE kind='sell' AND time>=? AND time<?""", (start, end)).fetchone())
         rows = [decode_trade(r) for r in db.execute("SELECT time,kind,payload FROM events WHERE kind='sell' AND time>=? AND time<? ORDER BY id DESC LIMIT ? OFFSET ?", (start, end, limit, offset))]
     return summary, rows, total
+
+
+def live_sessions():
+    from live_profile import database_path as live_path
+    path=live_path()
+    if not path.exists():return []
+    with readonly(path) as db:
+        if not has_table(db,'sessions'):return []
+        return [dict(r) for r in db.execute('SELECT id,created,status FROM sessions ORDER BY created DESC LIMIT 50')]
+
+
+def live_dashboard(sid=None):
+    from live_profile import database_path as live_path
+    path=live_path()
+    if not path.exists():return None,[],[],[]
+    with readonly(path) as db:
+        if not has_table(db,'sessions'):return None,[],[],[]
+        # UI needs settings and totals, not the embedded execution source/catalog.
+        sql="SELECT id,created,heartbeat,status,desired,message,json_remove(config,'$.execution_code','$.combos','$.buy_catalog','$.sell_catalog') AS config FROM sessions "
+        row=db.execute(sql+('WHERE id=?' if sid else 'ORDER BY created DESC LIMIT 1'),(sid,) if sid else ()).fetchone()
+        if not row:return None,[],[],[]
+        session={**dict(row),'config':json.loads(row['config'])};sid=session['id']
+        trades=[decode_trade(r) for r in db.execute("SELECT * FROM trades WHERE session_id=? AND state NOT IN ('closed','cancelled','rejected') ORDER BY signal_time DESC",(sid,))]
+        events=[dict(r) for r in db.execute('SELECT time,message FROM events WHERE session_id=? ORDER BY id DESC LIMIT 50',(sid,))]
+        commands=[dict(r) for r in db.execute('SELECT kind,state,updated,result FROM commands WHERE session_id=? ORDER BY created DESC LIMIT 10',(sid,))] if has_table(db,'commands') else []
+    return session,trades,events,commands

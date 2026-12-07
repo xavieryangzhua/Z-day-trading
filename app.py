@@ -29,6 +29,11 @@ def trading(name):
     return render
 
 
+def heatmap():
+    import spx_heatmap_ui
+    spx_heatmap_ui.render()
+
+
 with st.sidebar:
     st.caption('Z-day-trading · 研究与交易工作台')
 
@@ -42,6 +47,7 @@ page = st.navigation({
         st.Page(trading('行情数据'), title='行情数据', url_path='market-data'),
     ],
     '交易': [
+        st.Page(heatmap, title='SPX 0DTE 热力图', url_path='spx-heatmap'),
         st.Page(trading('模拟交易结果'), title='模拟交易结果', url_path='simulation-results'),
         st.Page(trading('Paper 交易'), title='Paper 交易', url_path='paper'),
         st.Page(trading('Live 交易'), title='Live 交易', url_path='live'),

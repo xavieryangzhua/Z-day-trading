@@ -50,7 +50,7 @@ def test_current_results_and_stale_results_are_separate(tmp_path, monkeypatch):
     assert len(app.dataframe) == 1
     assert '盈利单平均收益' not in app.dataframe[0].value.columns
     app.checkbox[0].check().run()
-    assert list(app.dataframe[0].value.columns) == ["卖出方法", "平均净收益率", "胜率", "盈利笔数", "交易次数", "最大单笔浮亏", "平均单笔浮亏", "盈利单最大浮亏", "盈利单平均收益", "亏损单平均收益", "历史最大回撤 ($)"]
+    assert list(app.dataframe[0].value.columns) == ["卖出方法", "平均净收益率", "胜率", "盈利笔数", "交易次数", "历史最大单笔回撤", "平均单笔最大回撤", "最大单笔浮亏", "平均单笔浮亏", "盈利单最大浮亏", "盈利单平均收益", "亏损单平均收益", "累计净损益最大回撤 ($)"]
     sell = next(x for x in store.ideas() if x["kind"] == "sell")
     store.save("sell", sell["name"], "新规则尚未实现", sell["id"])
     app.run()

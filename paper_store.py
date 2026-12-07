@@ -5,6 +5,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 import store
+from paper_paths import database_path
 import equities
 import engine
 
@@ -16,7 +17,7 @@ def now():
 
 
 def connect():
-    db=sqlite3.connect(store.HOME/'paper.sqlite3',timeout=20)
+    db=sqlite3.connect(database_path(),timeout=20)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA journal_mode=WAL')
     return db
@@ -96,11 +97,12 @@ def effective_stop(config, combo):
 
 
 def validate(config):
+    if config.get('environment','paper')!='paper':raise ValueError('Paper账本拒绝Live配置。')
     from paper_profile import is_profile,validate as validate_profile
     if is_profile(config):validate_profile(config)
     if config.get('quantity')!=1:raise ValueError('本次授权仅每次1张。')
     if config.get('port')!=4002:raise ValueError('仅允许本机4002 Paper端口。')
-    if config.get('expiry')!='0DTE' or config.get('strike') not in ('ATM','OTM_BUDGET'):raise ValueError('仅当日到期、最接近平值Call。')
+    if (config.get('expiry')!='0DTE' and not (is_profile(config) and config.get('expiry')=='RANGE')) or config.get('strike') not in ('ATM','OTM_BUDGET'):raise ValueError('仅当日到期、最接近平值Call。')
     if not config.get('symbols') or not set(config['symbols'])<=set(SYMBOLS):raise ValueError('请选择标的。')
     if config.get('entry_type') not in ('LMT','MKT') or config.get('exit_type') not in ('LMT','MKT'):raise ValueError('不支持的订单类型。')
     if config.get('tif') not in ('DAY','IOC'):raise ValueError('只允许DAY/IOC订单。')
@@ -274,7 +276,14 @@ def enqueue(sid,kind,payload):
         if kind=='buy':
             if row['desired']!='run':raise ValueError('会话已停止新增')
             if payload.get('combo_id') not in {c['id'] for c in config['combos'] if c['symbol']==symbol}:raise ValueError('请选择有效买卖组合')
-            if db.execute("SELECT 1 FROM trades WHERE session_id=? AND symbol=? AND state NOT IN ('closed','cancelled','rejected')",(sid,symbol)).fetchone():raise ValueError('已有持仓或挂单，不重复买入')
+            multiple=(symbol=='SPX' and config.get('execution_profile')=='local_script_v1'
+                      and config.get('allow_spx_multiple_entries',False))
+            if not multiple and db.execute("SELECT 1 FROM trades WHERE session_id=? AND symbol=? AND state NOT IN ('closed','cancelled','rejected')",(sid,symbol)).fetchone():raise ValueError('已有持仓或挂单，不重复买入')
+            if multiple:
+                minute=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+                stamps=db.execute('SELECT signal_time FROM trades WHERE session_id=? AND symbol=?',(sid,symbol))
+                if any(datetime.fromisoformat(r['signal_time']).astimezone(timezone.utc).replace(second=0,microsecond=0)==minute for r in stamps):
+                    raise ValueError('本分钟已经有SPX交易记录，每分钟最多一笔')
         else:
             trade=db.execute('SELECT state FROM trades WHERE id=? AND session_id=? AND symbol=?',(payload.get('trade_id'),sid,symbol)).fetchone()
             if not trade or trade['state'] not in ('open','exit_pending'):raise ValueError('没有可主动平仓的本会话持仓')
@@ -286,8 +295,11 @@ def enqueue(sid,kind,payload):
                 validate_risk_update(payload.get('risk'))
             elif payload.get('intent','close') not in ('close','take_profit','stop_loss'):raise ValueError('未知平仓操作')
         for r in db.execute("SELECT kind,payload FROM commands WHERE session_id=? AND state IN ('pending','processing')",(sid,)):
-            if (r['kind']==kind or kind=='set_risk' and r['kind']=='close') and json.loads(r['payload']).get('symbol')==symbol:
-                raise ValueError('该标的已有操作在处理中，请勿重复点击')
+            previous=json.loads(r['payload'])
+            same_target=(previous.get('symbol')==symbol if kind=='buy'
+                         else previous.get('trade_id')==payload.get('trade_id'))
+            if (r['kind']==kind or kind=='set_risk' and r['kind']=='close') and same_target:
+                raise ValueError('该标的或该笔交易已有操作在处理中，请勿重复点击')
         cid=uuid.uuid4().hex[:16]
         db.execute('INSERT INTO commands VALUES(?,?,?,?,?,?,?,?)',(cid,sid,kind,json.dumps(payload),'pending',now(),now(),'等待后台处理'))
     return cid

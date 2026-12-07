@@ -24,3 +24,26 @@ def test_empty_zero_and_fee_loss_are_not_winners():
     assert r.summary()['winners_max_adverse_return'] is None
     assert r.summary()['max_drawdown_dollars']==2
     with pytest.raises(ValueError):r.add(100,[50],10)
+
+
+def test_trade_peak_drawdown_differs_from_entry_loss():
+    r=TradeRisk()
+    first=r.add(100,[98,200,150],50)
+    assert first['max_trade_drawdown_return']==pytest.approx(.25)
+    assert first['max_adverse_return']==pytest.approx(.02)
+    second=r.add(100,[98,120,60],-40)
+    assert second['max_trade_drawdown_return']==pytest.approx(.5)
+    r.add(100,[100],0)
+    s=r.summary()
+    assert s['max_trade_drawdown_return']==pytest.approx(.5)
+    assert s['mean_trade_drawdown_return']==pytest.approx((.25+.5+0)/3)
+
+
+def test_fee_loss_and_negative_liquidation_values_keep_positive_peak():
+    r=TradeRisk();r.add(1,[-1],-2)
+    assert r.summary()['max_trade_drawdown_return']==2
+    from risk_metrics import display
+    shown=display(r.summary())
+    assert shown['历史最大单笔回撤']==200
+    assert shown['平均单笔最大回撤']==200
+    assert shown['累计净损益最大回撤 ($)']==2
